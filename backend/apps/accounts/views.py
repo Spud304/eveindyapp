@@ -68,6 +68,9 @@ def login_view(request: HttpRequest) -> HttpResponse:
     if not settings.EVE_CLIENT_ID:
         return _error("not configured: set EVE_CLIENT_ID and EVE_CLIENT_SECRET.", 503)
     mode = "link" if request.GET.get("mode") == "link" else "login"
+    if mode == "login" and settings.TRUSTED_IDENTITY_HEADER:
+        # The gateway signs people in; EVE SSO only links characters here.
+        return redirect(_safe_next(request, request.GET.get("next")))
     if mode == "link" and not request.user.is_authenticated:
         return redirect(f"{reverse('accounts:login')}?next={request.get_full_path()}")
     verifier, challenge = sso.make_pkce()
@@ -129,6 +132,8 @@ def callback_view(request: HttpRequest) -> HttpResponse:
         _queue_first_sync(cast(User, request.user).pk)
         return redirect(next_url)
 
+    if settings.TRUSTED_IDENTITY_HEADER:
+        return _error("sign in through EVE Gateway; SSO here only links characters", 403)
     if reason := signup.refusal(character):
         log.info("sign-in refused for %s: %s", character.character_id, reason)
         return _error(reason, 403)
@@ -140,6 +145,9 @@ def callback_view(request: HttpRequest) -> HttpResponse:
 @require_http_methods(["POST"])  # a GET would let any page log the user out
 def logout_view(request: HttpRequest) -> HttpResponse:
     auth_logout(request)
+    if settings.TRUSTED_IDENTITY_HEADER:
+        # The gateway's headers would sign straight back in; signing out happens there.
+        return redirect(settings.GATEWAY_URL or "/")
     return redirect("/")
 
 

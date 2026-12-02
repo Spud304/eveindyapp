@@ -698,6 +698,8 @@ export interface components {
              * @default
              */
             version: string;
+            /** Gateway Url */
+            gateway_url?: string | null;
         };
         /** TokenOut */
         TokenOut: {

@@ -51,6 +51,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Last authenticated request, to the hour (`middleware.LastSeenMiddleware`). Idle accounts
     # stop syncing and are deleted after the IDLE_* settings' days.
     last_seen_at = models.DateTimeField(default=timezone.now)
+    # The EVE Gateway Member this account belongs to (header mode, `accounts/gateway.py`).
+    gateway_member_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
 
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS: ClassVar[list[str]] = []

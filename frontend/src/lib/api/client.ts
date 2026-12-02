@@ -17,14 +17,43 @@ const csrf: Middleware = {
   },
 }
 
+const RELOAD_GUARD_KEY = 'gateway-reload-at'
+
+/** Behind EVE Gateway, a fetch() that hits the gate gets a plain-text 401 (signed out) or 403
+ *  (no Indy grant); the app's own errors are JSON. Reloading turns it into a page load, which
+ *  the gateway answers with its sign-in redirect or its no-access page. At most once a minute,
+ *  so a misread response cannot loop. */
+export function isGateResponse(status: number, contentType: string | null): boolean {
+  return (status === 401 || status === 403) && (contentType ?? '').startsWith('text/plain')
+}
+
+const gateway: Middleware = {
+  onResponse({ response }) {
+    if (isGateResponse(response.status, response.headers.get('content-type'))) {
+      try {
+        const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) ?? 0)
+        if (Date.now() - last > 60_000) {
+          sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()))
+          window.location.reload()
+        }
+      } catch {
+        // no sessionStorage: leave the error to the page
+      }
+    }
+    return response
+  },
+}
+
 export const api = createClient<paths>({ baseUrl: '', credentials: 'same-origin' })
 api.use(csrf)
+api.use(gateway)
 
-/** Logout is POST-only (a GET link could be triggered by any page); the server then redirects home. */
-export async function logout() {
+/** Logout is POST-only (a GET link could be triggered by any page). Behind EVE Gateway the
+ *  session ends there instead (`gatewayUrl`), since its headers would sign straight back in. */
+export async function logout(gatewayUrl?: string | null) {
   const token = readCookie('csrftoken')
   await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: token ? { 'X-CSRFToken': token } : {} })
-  window.location.assign('/')
+  window.location.assign(gatewayUrl ?? '/')
 }
 
 /** The server's message: a string from our HttpErrors, or django-ninja's list of field errors on a 422. */

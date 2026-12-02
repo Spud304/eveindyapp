@@ -42,6 +42,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.accounts.gateway.GatewayIdentityMiddleware",
     "apps.accounts.middleware.LastSeenMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -149,6 +150,12 @@ EVE_CHARACTER_SCOPES = env.list(
 )
 # Explicit redirect URI; when empty it is built from the request host.
 EVE_CALLBACK_URL = env.str("EVE_CALLBACK_URL", "")
+# Behind EVE Gateway: log people in from its X-Gateway-* headers (accounts/gateway.py) instead of
+# EVE SSO, which then only links characters. Only safe when nothing but the gateway's Caddy can
+# reach the app, since anyone else could send the headers. Off by default.
+TRUSTED_IDENTITY_HEADER = env.bool("TRUSTED_IDENTITY_HEADER", False)
+# The gateway's Portal, where "Sign out" goes in header mode (signing out there ends every App).
+GATEWAY_URL = env.str("GATEWAY_URL", "").rstrip("/")
 # Who may sign in with EVE SSO (accounts/signup.py), comma-separated: character:<id>,
 # corporation:<id>, alliance:<id>, or * for anyone. Empty (the default): only the first account,
 # so a self-hosted copy stays its owner's. Not used when the gateway header logs people in.

@@ -57,7 +57,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Badge>
                 ) : null}
               </span>
-              <button type="button" onClick={() => void logout()} className="hover:text-fg" data-testid="shell.logout">
+              <button
+                type="button"
+                onClick={() => void logout(me.data?.gateway_url)}
+                className="hover:text-fg"
+                data-testid="shell.logout"
+                title={me.data?.gateway_url ? 'sign out at EVE Gateway, which ends access to every app' : undefined}
+              >
                 Log out
               </button>
             </>

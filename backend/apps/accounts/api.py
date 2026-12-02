@@ -38,6 +38,8 @@ class MeOut(Schema):
     characters: list[CharacterOut] = []
     sso_configured: bool = True
     version: str = ""
+    # Header mode: EVE Gateway signs people in and out; "Sign out" goes to its Portal.
+    gateway_url: str | None = None
 
 
 def _token_out(token: EsiToken | None) -> dict | None:
@@ -69,7 +71,11 @@ def _characters(user: User) -> list[dict]:
 
 @router.get("/me", auth=None, response=MeOut)
 def me(request: HttpRequest):
-    base = {"sso_configured": bool(settings.EVE_CLIENT_ID), "version": settings.APP_VERSION}
+    base = {
+        "sso_configured": bool(settings.EVE_CLIENT_ID),
+        "version": settings.APP_VERSION,
+        "gateway_url": (settings.GATEWAY_URL or "/") if settings.TRUSTED_IDENTITY_HEADER else None,
+    }
     if not request.user.is_authenticated:
         return {"authenticated": False, **base}
     user = cast(User, request.user)

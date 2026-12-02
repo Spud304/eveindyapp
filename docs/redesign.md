@@ -515,7 +515,7 @@ Planned, not built. Replaces D3. Decided by the owner on 2026-12-02. The gateway
   - The setting does nothing in header mode: there, the gateway decides who gets in.
 - **Gateway login (header mode).** `TRUSTED_IDENTITY_HEADER` is on or off, and off by default. The headers are the gateway's fixed contract (gateway commit c147bf7, its README "Indy App integration"): `X-Gateway-Member-Id`, `X-Gateway-Main-Character-Id`, `X-Gateway-Main-Character-Name` and `X-Gateway-Main-Owner-Hash`. Django reads them as `HTTP_X_GATEWAY_*`. The gateway's Caddy strips client-sent `X-Gateway-*` headers on every request, gated or not.
   - When the setting is on, the header is the only way to log in. `/auth/login` without `mode=link` is disabled, and SSO is used only for `?mode=link` (ESI scopes).
-  - Logout sends the browser to the gateway's logout (`GATEWAY_LOGOUT_URL`). Logging out of Indy alone would sign straight back in from the header.
+  - Log out ends Indy's session and sends the browser to the gateway's Portal (`GATEWAY_URL`), where signing out ends every App. The gateway's own logout is a POST guarded by the Portal's CSRF cookie, so Indy cannot call it. Logging out of Indy alone would sign straight back in from the header.
   - Gated paths always carry the headers, because a request without them never reaches Indy. A middleware logs the session out when the Member id is missing there or differs from the session's.
   - Public paths are `/shared/*`, `/api/shared/*`, `/api/me` and `/api/health`. The gateway sends the headers there only for a signed-in Member holding the Indy grant, so a missing header on those paths means an anonymous request. It must not log the session out, and the request is served as anonymous. The frontend's own files (`/assets/*`, `/favicon.svg`) carry no headers.
   - When an API `fetch()` hits the gate, the gateway answers 401 (signed out) or 403 (no Indy grant); it does not redirect. The frontend reloads the page on a 401, so the gateway's sign-in redirect for page loads takes over, and shows a "no access to the Indy App" message on a 403.
@@ -556,7 +556,7 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 3. **Cleanup:** the unlink/transfer cleanup, the account deletion service (with token revocation if the endpoint exists), the `delete_account` command and the Setup "Delete account" button.
 4. **Idle accounts:** `last_seen_at`, the two settings (off by default), the pause in sync selection and the daily cron command.
 5. **Signup allowlist:** `SIGNUP_ALLOW`, checked in the SSO callback, with tests for empty, list and `*`.
-6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware (with the public-path rule), adoption with the owner-hash check, `GATEWAY_LOGOUT_URL`, the disabled `/auth/login`, and 401/403 handling in the frontend. Tested with the test client setting headers.
+6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware (with the public-path rule), adoption with the owner-hash check, `GATEWAY_URL`, the disabled `/auth/login`, and 401/403 handling in the frontend. Tested with the test client setting headers.
 7. **Hosted deploy:**
    - Indy's own Caddy serves the frontend over plain HTTP inside the network; TLS belongs to nginx-proxy-manager.
    - A proxy compose override joins the external Docker network `eve-apps` and publishes no ports. The gateway's Caddy (homelab compose project `evegateway`) expects Indy's Caddy there as `indy` on port 80.
@@ -630,6 +630,17 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - `?mode=link` is not checked, and neither is dev-login (dev only).
 - Tests in `tests/accounts/test_accounts.py`: empty, a list, `*`, linking, and bad entries. They replace the old test that asserted there was no gate.
 - Not checked with a real EVE login: the dev server needs a registered callback, and the callback path is covered by the tests through a faked SSO exchange.
+
+**Step 6 (header mode), done 2026-12-02:**
+- `accounts/gateway.py`: `GatewayIdentityMiddleware` (after Django's authentication middleware) and `account_for`. Settings `TRUSTED_IDENTITY_HEADER` (off by default) and `GATEWAY_URL`, both in `deploy/.env.example`. `User.gateway_member_id` is unique and nullable (migration 0003).
+- Behaviour:
+  - Same Member as the session: nothing to do.
+  - A new or different Member id: find the account by Member id; else upsert the main from the headers (a changed owner hash detaches it, as a transfer), adopt its account if it has no Member, or create one. An account tied to another Member gets a 409 text page; a missing main id or owner hash gets a 400.
+  - No headers: on `/shared/*`, `/api/shared/*`, `/api/me` and `/api/health` the request is anonymous and the session is kept; elsewhere the session is logged out.
+  - `/auth/login` without `mode=link` redirects to `next`, and the callback refuses a login (only links). `/auth/logout` redirects to `GATEWAY_URL`. `/api/me` returns `gateway_url`, and the shell's Log out goes there.
+  - Frontend: an API response that is a plain-text 401 or 403 (the gateway's; the app's own errors are JSON or, for CSRF, HTML) reloads the page at most once a minute, so the gateway's sign-in redirect or no-access page takes over (`isGateResponse` in `lib/api/client.ts`).
+- Tests: `tests/accounts/test_gateway.py` (11) and `lib/api/client.test.ts`. Backend 451 passed; shell and setup browser tests passed with header mode off.
+- Not checked yet: through the gateway's dev stack with real headers (step 9).
 
 ## Open questions
 - Exact list of tier/category build switches.
