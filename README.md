@@ -77,6 +77,12 @@ host ports and puts Caddy on the external `eve-apps` network as `indy`, and set
 `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build`.
 Header mode trusts the gateway's headers, so the app must not be reachable any other way.
 
+Backups: `deploy/backup.sh` from the host's cron writes a `pg_dump` (checked with `pg_restore
+--list`) and a copy of `deploy/.env` into `INDY_BACKUP_DIR` (default `~/eveindy-backups`), keeps 30
+days and logs to `backup.log` there. Keep `deploy/.env` safe: its `TOKEN_ENCRYPTION_KEY` is the only
+way to decrypt the stored ESI tokens. Restore into the running stack:
+`docker compose -f deploy/docker-compose.yml exec -T db pg_restore -U eveindy -d eveindy --clean < <dump>`.
+
 ## ESI scopes
 
 Login asks for `publicData` only. Linking a character for planning asks for: skills, assets,

@@ -672,7 +672,11 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - `/api/health` ok (SDE 3766037).
   - Forged `X-Gateway-*` headers sent from outside, on a gated path and on `/api/me`, do not sign anyone in: the gateway's Caddy strips them.
 - Checked with the owner's real sign-in: account 1 created for gateway Member 1 (main Spud Bathana). Starch Man linked through the prod EVE application with all 11 scopes. The first sync ran 9 feeds (character and corp), none failed.
-- Left: no backups yet for the hosted database or its `deploy/.env`, which holds the only copy of the hosted `TOKEN_ENCRYPTION_KEY`.
+- Backups (2026-12-02, owner's go-ahead):
+  - `deploy/backup.sh` runs from the homelab's crontab at 03:45 local and writes to `/mnt/raid1/backups/eveindy`: a `pg_dump` checked with `pg_restore --list`, plus a copy of `deploy/.env`. It keeps 30 days and logs to `backup.log` there. The RAID1 array is on other disks than the NVMe holding the database.
+  - First run: 32 MB dump.
+  - Restore test: the dump loaded into a throwaway database matched the live one (6 plans, 58 job links, 1 token, 1 account), and the throwaway database was dropped.
+  - Not covered: off-site copies (the backups live on the same machine).
 
 **Step 8 (moving the owner's data), done 2026-12-02:**
 - `planning/transfer.py`, `manage.py export_account <id>` (JSON to stdout) and `import_account <id> <file|->`.
