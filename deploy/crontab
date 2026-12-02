@@ -7,3 +7,4 @@
 */5 * * * *    cd /app && python manage.py import_sde --scan-incoming
 0 4 * * *      cd /app && python manage.py import_sde --check-latest
 15 * * * *     cd /app && python manage.py clearsessions
+30 4 * * *     cd /app && python manage.py cleanup_accounts

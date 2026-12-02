@@ -323,11 +323,13 @@ def sync_character(
 # --- corporation feeds ---------------------------------------------------------------------
 
 
-def corp_source(corporation_id: int, feed: CorpFeed, user: User | None = None) -> EveCharacter:
+def corp_source(
+    corporation_id: int, feed: CorpFeed, user: User | None = None, among=None
+) -> EveCharacter:
     """A linked character in the corp whose last roles fetch allows `feed` and whose token has
     its scope. Roles must be from the same corp (a character that changed corp is skipped).
     `user`: only that account's characters, so an account's own sync never spends another
-    account's token."""
+    account's token. `among`: only these accounts' characters (cron skips idle accounts)."""
     candidates = EveCharacter.objects.filter(
         corporation_id=corporation_id,
         user__isnull=False,
@@ -336,6 +338,8 @@ def corp_source(corporation_id: int, feed: CorpFeed, user: User | None = None) -
     ).select_related("roles", "esi_token")
     if user is not None:
         candidates = candidates.filter(user=user)
+    if among is not None:
+        candidates = candidates.filter(user__in=among)
     for ch in candidates.order_by("character_id"):
         r = getattr(ch, "roles", None)
         if r is None or r.corporation_id != corporation_id or not r.has(*feed.roles):
@@ -350,7 +354,11 @@ def corp_source(corporation_id: int, feed: CorpFeed, user: User | None = None) -
 
 
 def sync_corporation(
-    corporation_id: int, client: EsiClient | None = None, feeds=None, user: User | None = None
+    corporation_id: int,
+    client: EsiClient | None = None,
+    feeds=None,
+    user: User | None = None,
+    among=None,
 ) -> list[FeedStatus]:
     """Every corp feed (or `feeds`) of one corp. With `user`, only feeds one of that account's
     characters can fetch, with its own token; the others are left as they are, because a
@@ -363,7 +371,7 @@ def sync_corporation(
         if feeds is not None and cf.feed not in feeds:
             continue
         try:
-            source = corp_source(corporation_id, cf, user=user)
+            source = corp_source(corporation_id, cf, user=user, among=among)
         except FeedUnavailable as exc:
             if user is not None:
                 continue
@@ -493,13 +501,21 @@ def sync_account(user: User, client: EsiClient | None = None, feeds=None) -> lis
 
 def sync_all(client: EsiClient | None = None, feeds=None) -> tuple[list[User], list[FeedStatus]]:
     """Every account's linked characters, then each of their corps once, fetched with any
-    linked character that has the role (cron). Returns the accounts synced and the statuses."""
+    linked character that has the role (cron). Idle accounts are skipped (`idle.py`), and so
+    are corps only they are in. Returns the accounts synced and the statuses."""
+    from .idle import pause_cutoff
+
     client = client or get_client()
-    users = list(User.objects.filter(characters__esi_token__isnull=False).distinct())
+    accounts = User.objects.filter(characters__esi_token__isnull=False)
+    cutoff = pause_cutoff()
+    if cutoff is not None:
+        accounts = accounts.filter(last_seen_at__gte=cutoff)
+    users = list(accounts.distinct())
     characters = list(EveCharacter.objects.filter(user__in=users, esi_token__isnull=False))
     results = _sync_characters(characters, client, feeds)
+    among = users if cutoff is not None else None
     for corp_id in sorted({c.corporation_id for c in characters if c.corporation_id}):
-        results.extend(sync_corporation(corp_id, client=client, feeds=feeds))
+        results.extend(sync_corporation(corp_id, client=client, feeds=feeds, among=among))
     return users, results
 
 

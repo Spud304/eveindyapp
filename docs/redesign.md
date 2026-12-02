@@ -610,6 +610,18 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - `test_delete_plan_asks_first` fails on master too.
   - `test_items_tab_flips_one_item_for_this_plan` and `test_minerals_as_compressed_ore` passed when run again on their own; the ore test prices from the live Jita market, so its timing varies.
 
+**Step 4 (idle accounts), done 2026-12-02:**
+- `User.last_seen_at` is set by `accounts.middleware.LastSeenMiddleware` on authenticated requests, at most once an hour. The migration sets it to the time it runs, so turning the settings on never deletes an account straight away.
+- `IDLE_PAUSE_DAYS` and `IDLE_DELETE_DAYS` (0 = off, the default; `deploy/.env.example`). The hosted instance sets 30 and 180.
+- Paused (`esidata/idle.py`):
+  - `sync_all` skips accounts last seen before the pause cutoff, and their characters' corps unless an active account is in them.
+  - Corp feeds are fetched only with active accounts' tokens, so a removed Member's Director token is not spent.
+  - "Refresh now" is unchanged: it needs a visit, which ends the pause.
+- A visit after the pause cutoff queues a sync at once.
+- `manage.py cleanup_accounts` (daily at 04:30 UTC in `deploy/crontab`) reports how many accounts are paused and deletes those idle past `IDLE_DELETE_DAYS` through `delete_account`. Staff accounts are never deleted. `--dry-run` reports only.
+- Tests: `tests/planning/test_idle.py` (5).
+- Live on the dev data: migration applied; `cleanup_accounts` says it is off. With 30 / 180 set, a dry run finds no idle account.
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).

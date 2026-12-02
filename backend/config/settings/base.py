@@ -41,6 +41,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.accounts.middleware.LastSeenMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -88,6 +89,11 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_TIME_LIMIT = 15 * 60
 # How long a queued "refresh now" blocks another one for the same account.
 SYNC_DEDUP_SECONDS = env.int("SYNC_DEDUP_SECONDS", 10 * 60)
+# Idle accounts (no authenticated request for this many days): stop syncing them, then delete
+# them (`manage.py cleanup_accounts`, daily). 0 = off, the default, so a self-hosted owner never
+# loses data; the hosted instance sets 30 and 180.
+IDLE_PAUSE_DAYS = env.int("IDLE_PAUSE_DAYS", 0)
+IDLE_DELETE_DAYS = env.int("IDLE_DELETE_DAYS", 0)
 
 AUTH_USER_MODEL = "accounts.User"
 LOGIN_URL = "/auth/login"
