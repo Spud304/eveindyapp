@@ -55,7 +55,7 @@ function SharedView({ data }: { data: SharedPlanOut }) {
     priced_at_average: 0,
     result: r,
     effective_rules: { item_blacklist: [], buy_categories: [], overrides: { blacklist_add: [], blacklist_remove: [], categories: {} } },
-    reservation: { reserves: false, claims: {}, held_elsewhere: {} },
+    reservation: { reserves: false, claims: {}, held_elsewhere: {}, shared_corps: [] },
     inputs: { as_of: null, problems: [] },
     moves: [],
   } as PlanResultOut

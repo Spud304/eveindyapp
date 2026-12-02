@@ -1461,6 +1461,11 @@ export interface components {
             held_elsewhere: {
                 [key: string]: components["schemas"]["HolderOut"][];
             };
+            /**
+             * Shared Corps
+             * @default []
+             */
+            shared_corps: components["schemas"]["SharedCorpOut"][];
         };
         /** RuleOverridesOut */
         RuleOverridesOut: {
@@ -1484,6 +1489,15 @@ export interface components {
             reason: components["schemas"]["Reason"];
             /** Waits For */
             waits_for?: ("slot" | "inputs" | "blueprint") | null;
+        };
+        /** SharedCorpOut */
+        SharedCorpOut: {
+            /** Corporation Id */
+            corporation_id: number;
+            /** Name */
+            name: string;
+            /** Other Accounts */
+            other_accounts: number;
         };
         /** ShoppingItem */
         ShoppingItem: {

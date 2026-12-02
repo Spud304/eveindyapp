@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 
-from .access import readable_corp_feeds
+from .access import readable_corp_feeds, shown_error
 from .models import Corporation, Feed, FeedStatus, OwnerKind
 
 # About three sync intervals of `deploy/crontab` (jobs every 10 minutes, the rest hourly), so
@@ -58,6 +58,7 @@ def feed_health(user: User, feeds=PLAN_FEEDS) -> list[FeedHealth]:
     """Every feed in `feeds` the account reads: its characters' (those with an ESI token) and
     the corp feeds its roles allow."""
     owners: list[tuple[str, int, str, Feed]] = []
+    own = set(user.characters.values_list("character_id", flat=True))
     for ch in user.characters.filter(esi_token__isnull=False).order_by("name"):
         owners += [(OwnerKind.CHARACTER, ch.character_id, ch.name, f) for f in feeds]
     corp_feeds = readable_corp_feeds(user)
@@ -88,7 +89,7 @@ def feed_health(user: User, feeds=PLAN_FEEDS) -> list[FeedHealth]:
                 owner_name=name,
                 feed=feed.value,
                 ok=s.ok if s else True,
-                error=s.error if s else "",
+                error=shown_error(s, own) if s else "",
                 fetched_at=fetched,
                 stale=fetched is None or now - fetched > STALE_AFTER[feed],
             )

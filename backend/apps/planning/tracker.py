@@ -68,7 +68,7 @@ def base_result(p: Plan, data: inputs.AccountData) -> PlanResult | None:
 def match(
     user: User, data: inputs.AccountData | None = None, base: PlanResult | None = None
 ) -> list[JobLink]:
-    """Link new jobs to the account's active plan. Returns the links it created. `base`: the
+    """Link new jobs the account's own characters installed to its active plan. Returns the links it created. `base`: the
     active plan's `base_result`, when the caller already has it."""
     active = Plan.objects.filter(user=user, is_active=True).prefetch_related("lines").first()
     if active is None or active.activated_at is None:
@@ -80,7 +80,12 @@ def match(
     keys = plan_keys(base)
     seen = JobLink.objects.filter(user=user).values("job_id")
     jobs = (
-        IndustryJob.objects.filter(owner_q(user, Feed.JOBS), start_date__gte=active.activated_at)
+        IndustryJob.objects.filter(
+            owner_q(user, Feed.JOBS),
+            start_date__gte=active.activated_at,
+            # Corpmates' jobs (perhaps on their own accounts' plans) are linked by hand only.
+            installer_id__in=user.characters.values("character_id"),
+        )
         .exclude(status__in=DEAD)
         .exclude(pk__in=seen)
         .order_by("start_date", "job_id")

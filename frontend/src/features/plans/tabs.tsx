@@ -109,6 +109,14 @@ export function ShoppingTab({ data, stale = false }: { data: PlanResultOut; stal
           </Table>
         )}
       </Panel>
+      {onHand.length && data.reservation.shared_corps.length ? (
+        <p className="text-label text-warn" data-testid="plan.shared-corps">
+          {data.reservation.shared_corps
+            .map((c) => `${c.name}: ${c.other_accounts} other ${c.other_accounts === 1 ? 'account' : 'accounts'} on this site also plan from its hangars`)
+            .join('; ')}
+          . Their plans do not reserve against yours, so the same stock may be counted twice.
+        </p>
+      ) : null}
       {onHand.length ? (
         <Panel title={`From hangars · ${onHand.length}`} testId="plan.on-hand" flush>
           <Table hover>

@@ -13,9 +13,9 @@ from ninja import Field, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.accounts.models import User
-from apps.esidata.access import owner_q
+from apps.esidata.access import other_readers, owner_q
 from apps.esidata.freshness import feed_health, oldest
-from apps.esidata.models import Asset, BlueprintItem, Feed, IndustryJob
+from apps.esidata.models import Asset, BlueprintItem, Corporation, Feed, IndustryJob
 from apps.esidata.overview_api import JobRow, divisions, location_names
 from apps.sde.models import BlueprintProduct, EveType
 from engine import BlueprintOptions, purchase_options
@@ -400,10 +400,19 @@ class HolderOut(Schema):
     quantity: int
 
 
+class SharedCorpOut(Schema):
+    corporation_id: int
+    name: str
+    other_accounts: int
+
+
 class ReservationOut(Schema):
     reserves: bool
     claims: dict[int, int]  # type id -> quantity this plan reserves
     held_elsewhere: dict[int, list[HolderOut]]  # type id -> earlier plans holding stock
+    # Corps whose hangars other accounts on this instance also plan from; their plans do not
+    # reserve against this account's.
+    shared_corps: list[SharedCorpOut] = []
 
 
 class FeedProblemOut(Schema):
@@ -489,6 +498,15 @@ def moves_out(user: User, run: reservation.PlanRun, result: PlanResult | None) -
     ]
 
 
+def shared_corps(user: User) -> list[dict]:
+    others = other_readers(user, Feed.ASSETS)
+    names = dict(Corporation.objects.filter(pk__in=others).values_list("id", "name"))
+    return [
+        {"corporation_id": c, "name": names.get(c) or f"Corporation {c}", "other_accounts": n}
+        for c, n in sorted(others.items())
+    ]
+
+
 def inputs_health(user) -> dict:
     health = feed_health(user)
     return {
@@ -541,6 +559,7 @@ def plan_result(request: HttpRequest, plan_id: int, prices: Literal["jita", "ave
             "reserves": reservation.reserves(p),
             "claims": run.claims,
             "held_elsewhere": {t: [asdict(h) for h in hs] for t, hs in run.held_elsewhere.items()},
+            "shared_corps": shared_corps(_user(request)),
         },
         "inputs": inputs_health(_user(request)),
         "moves": moves_out(_user(request), run, result),

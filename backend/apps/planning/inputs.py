@@ -141,7 +141,9 @@ def incoming_copies(user: User) -> list[tuple[OwnedBlueprint, int | None]]:
     )
     originals = {
         b.item_id: b
-        for b in BlueprintItem.objects.filter(item_id__in=[j.blueprint_id for j in jobs])
+        for b in BlueprintItem.objects.filter(
+            owner_q(user, Feed.BLUEPRINTS), item_id__in=[j.blueprint_id for j in jobs]
+        )
     }
     links = dict(JobLink.objects.filter(user=user, job__in=jobs).values_list("job_id", "plan_id"))
     now = timezone.now()

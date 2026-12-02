@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from typing import Literal, cast
 
 from django.conf import settings
-from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Schema
@@ -27,9 +26,9 @@ from .models import (
     CorpDivision,
     Corporation,
     Feed,
-    FeedStatus,
     IndustryJob,
 )
+from .sync import CORP_FEEDS
 
 router = Router(tags=["overview"])
 
@@ -59,8 +58,8 @@ def location_names(user: User, ids: set[int]) -> dict[int, str]:
 
 
 def divisions(user: User) -> dict[tuple[int, str], str]:
-    """(corp id, 'CorpSAG3') -> division name, for corps the account may read."""
-    corps = list(readable_corp_feeds(user))
+    """(corp id, 'CorpSAG3') -> division name, for corps whose divisions the account may read."""
+    corps = [c for c, feeds in readable_corp_feeds(user).items() if Feed.DIVISIONS in feeds]
     return {
         (corp, f"CorpSAG{division}"): name
         for corp, division, name in CorpDivision.objects.filter(
@@ -327,20 +326,26 @@ def _problems(user: User, own: set[int]) -> list[dict]:
             out.append(
                 {"severity": "bad" if not h.ok else "warn", "text": h.describe(), "where": "setup"}
             )
-    # Corp feeds no character may read (no role) still record why they failed.
-    covered = {(h.owner_kind, h.owner_id, h.feed) for h in health}
+    # Corp feeds none of the account's characters may read: said once per corp, from the
+    # account's own roles. The stored errors may be another account's.
+    readable = readable_corp_feeds(user)
     corps = set(
         user.characters.exclude(corporation_id=None).values_list("corporation_id", flat=True)
     )
     corp_names = dict(Corporation.objects.filter(pk__in=corps).values_list("id", "name"))
-    for s in FeedStatus.objects.filter(ok=False).filter(_corp_q(corps)):
-        if (s.owner_kind, s.owner_id, s.feed) in covered:
+    for corp_id in sorted(corps):
+        missing = [cf for cf in CORP_FEEDS if cf.feed not in readable.get(corp_id, set())]
+        if not missing:
             continue
-        name = corp_names.get(s.owner_id) or f"Corporation {s.owner_id}"
+        name = corp_names.get(corp_id) or f"Corporation {corp_id}"
+        labels = [Feed(cf.feed).label.lower() for cf in missing]
+        feeds = labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} or {labels[-1]}"
+        roles = " or ".join(sorted({r for cf in missing for r in cf.roles}))
         out.append(
             {
-                "severity": "bad",
-                "text": f"{name} {Feed(s.feed).label.lower()}: {s.error}",
+                "severity": "warn",
+                "text": f"{name}: no corp {feeds}. None of your characters with ESI access "
+                f"has the {roles} role there.",
                 "where": "setup",
             }
         )
@@ -358,7 +363,3 @@ def _problems(user: User, own: set[int]) -> list[dict]:
                 {"severity": "warn", "text": f"{st.name}: {'; '.join(gaps)}.", "where": "station"}
             )
     return out
-
-
-def _corp_q(corps: set[int]):
-    return Q(owner_kind="corporation", owner_id__in=corps)

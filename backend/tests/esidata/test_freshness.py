@@ -90,7 +90,8 @@ def test_dashboard_lists_stale_and_failed_feeds(client, user):
     all_fresh()
     status(OwnerKind.CORPORATION, CORP, Feed.ASSETS, age=timedelta(days=2))
     status(OwnerKind.CORPORATION, CORP, Feed.DIVISIONS, ok=False, error="HTTP 403")
-    # A corp no character may read still reports why its feed failed.
+    # A corp no character may read says so from the account's roles, not the stored error
+    # (which may be another account's).
     status(OwnerKind.CORPORATION, OTHER_CORP, Feed.JOBS, ok=False, error="no Director")
     alt = services.upsert_character(
         SsoIdentity(90000002, "Alt", "o", ()), {"corporation_id": OTHER_CORP}
@@ -100,4 +101,12 @@ def test_dashboard_lists_stale_and_failed_feeds(client, user):
     problems = {p["text"]: p["severity"] for p in client.get("/api/dashboard").json()["problems"]}
     assert problems["Test Corp assets: last synced 2 days ago."] == "warn"
     assert problems["Test Corp hangar divisions: HTTP 403."] == "bad"
-    assert problems[f"Corporation {OTHER_CORP} industry jobs: no Director"] == "bad"
+    assert (
+        problems[
+            f"Corporation {OTHER_CORP}: no corp assets, blueprints, hangar divisions or industry "
+            "jobs. None of your characters with ESI access has the Director or Factory_Manager "
+            "role there."
+        ]
+        == "warn"
+    )
+    assert not any("no Director" in p for p in problems)

@@ -564,6 +564,24 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 8. **Move the owner's data:** `export_account` / `import_account`, then re-link the characters on the hosted instance.
 9. **Verify end to end** through the gateway's dev stack on `indy.eve.localhost` (gateway build step 5): signed out, no grant, first login adopting an account, a Member change mid-session, logout, and share links without a login.
 
+### Progress
+**Step 1 (isolation fixes), done 2026-12-02:**
+- Gap 1: the originals behind copy jobs are read through `owner_q(user, Feed.BLUEPRINTS)`. Without the blueprints role, the copy's ME/TE count as 0.
+- Gaps 3 and 5: `esidata.access.shown_error` hides a corp feed's stored error when another account's character fetched it; the account sees "last sync failed" instead.
+  - `/sync/status` lists only the corp feeds the account can read (`readable_corp_q`). Another account's source character shows as "another account", with no id.
+  - `feed_health` (plan header, dashboard) uses the same rule.
+  - For corp feeds none of its characters can read, the dashboard says once per corp which data is missing and which role it needs. It is worked out from the account's own roles, not from stored errors.
+- Gap 4: division names are given only where the account can read the divisions feed.
+- Gap 6: auto-matching links only jobs the account's own characters installed.
+- Gap 7: `sharing.shared_corporation` drops a corp share once the owner is no longer in that corp. The owner's affiliation is re-checked the same way a viewer's is.
+- Corp stock note: `ReservationOut.shared_corps` (from `access.other_readers`) lists readable corps whose hangars other accounts on the instance can also read. The shopping tab shows a note above "From hangars".
+- Tests: `tests/planning/test_isolation.py` covers a Director account and a Factory_Manager account in one corp. `test_freshness` now asserts the new dashboard message.
+- Not done: a browser test for the corp note. Corp data needs a character with an ESI token, and dev-login stores none; a fake token would be picked up by the scheduler's syncs.
+- Browser suite on this Windows checkout: 29 of 33 passed. Of the 4 failures:
+  - `test_signed_out_shows_login`: there is no `backend/.env`, so SSO reports not configured.
+  - `test_delete_plan_asks_first`: also fails on master without these changes.
+  - `test_create_plan_add_line_and_see_the_shopping_list` and `test_minerals_as_compressed_ore`: passed when run again on their own.
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).

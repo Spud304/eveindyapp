@@ -47,6 +47,13 @@ def plan_corporation(p: Plan) -> int | None:
     return main.corporation_id if main else None
 
 
+def shared_corporation(p: Plan) -> int | None:
+    """The corp a corp-visible plan is shown to, while the owner is still in it. An owner who
+    left that corp, or unlinked their character in it, stops sharing with it."""
+    corp = plan_corporation(p)
+    return corp if corp is not None and corp in viewer_corporations(p.user) else None
+
+
 def owner_corporations(user: User) -> list[int]:
     """Corporations the account's characters are in: the choices for corp visibility."""
     ids = user.characters.exclude(corporation_id=None).values_list("corporation_id", flat=True)
@@ -54,7 +61,7 @@ def owner_corporations(user: User) -> list[int]:
 
 
 def viewer_corporations(user: User) -> set[int]:
-    """The viewer's corporations, re-checked when the stored affiliation is old, so someone
+    """The account's corporations, re-checked when the stored affiliation is old, so someone
     who left the corp stops seeing its plans within a day."""
     now = timezone.now()
     out = set()
@@ -86,13 +93,17 @@ def corp_plans(user: User) -> list[Plan]:
         .exclude(user=user)
         .select_related("user__main_character")
     )
-    return [p for p in shared if plan_corporation(p) in corps]
+    # Cheap check first; the owner check may refresh the owner's affiliation from ESI.
+    return [p for p in shared if plan_corporation(p) in corps and shared_corporation(p)]
 
 
 def can_view(user: User, p: Plan) -> bool:
     if p.user_id == user.pk:
         return True
-    return p.visibility == Visibility.CORP and plan_corporation(p) in viewer_corporations(user)
+    if p.visibility != Visibility.CORP:
+        return False
+    corp = shared_corporation(p)
+    return corp is not None and corp in viewer_corporations(user)
 
 
 def by_token(token: str) -> Plan | None:
