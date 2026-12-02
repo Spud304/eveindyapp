@@ -72,6 +72,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Account
+         * @description Delete this account and everything it owns, then sign out. Cannot be undone.
+         */
+        post: operations["apps_accounts_api_delete_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stations": {
         parameters: {
             query?: never;
@@ -691,6 +711,11 @@ export interface components {
             rejected: boolean;
             /** Error */
             error: string;
+        };
+        /** DeleteAccountIn */
+        DeleteAccountIn: {
+            /** Confirm */
+            confirm: string;
         };
         /** StationOut */
         StationOut: {
@@ -2183,6 +2208,28 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CharacterOut"][];
                 };
+            };
+        };
+    };
+    apps_accounts_api_delete_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountIn"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

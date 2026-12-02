@@ -2,12 +2,13 @@ from datetime import datetime
 from typing import cast
 
 from django.conf import settings
+from django.contrib.auth import logout
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
-from ninja import Router, Schema
+from ninja import Router, Schema, Status
 from ninja.errors import HttpError
 
-from . import services
+from . import deletion, services
 from .models import EsiToken, EveCharacter, User
 
 router = Router(tags=["accounts"])
@@ -101,3 +102,18 @@ def unlink(request: HttpRequest, character_id: int):
     except services.LinkError as exc:
         raise HttpError(409, str(exc)) from exc
     return _characters(user)
+
+
+class DeleteAccountIn(Schema):
+    confirm: str  # the account's name (its main character's), typed by the user
+
+
+@router.post("/account/delete", response={204: None})
+def delete_account(request: HttpRequest, body: DeleteAccountIn):
+    """Delete this account and everything it owns, then sign out. Cannot be undone."""
+    user = cast(User, request.user)
+    if body.confirm.strip() != user.display_name:
+        raise HttpError(400, "type the account's name to confirm")
+    deletion.delete_account(user)
+    logout(request)
+    return Status(204, None)

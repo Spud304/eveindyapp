@@ -66,3 +66,18 @@ def test_build_rules_persist(login):
     page.reload()
     expect(by_test_id(page, "setup.rules.fuel_blocks")).to_be_checked()
     assert s.json("/api/build-rules")["buy_categories"] == ["fuel_blocks"]
+
+
+def test_delete_account_needs_the_name_and_signs_out(login):
+    s = login()
+    s.add_plan(uniq("doomed"), [(587, 1)])
+    page = s.page
+    page.goto("/setup")
+    submit = by_test_id(page, "setup.delete-account.submit")
+    expect(submit).to_be_disabled()
+    by_test_id(page, "setup.delete-account.confirm").fill("someone else")
+    expect(submit).to_be_disabled()
+    by_test_id(page, "setup.delete-account.confirm").fill(s.name)
+    submit.click()
+    expect(by_test_id(page, "shell.signed-out")).to_be_visible()
+    assert s.api.get("/api/me").json()["authenticated"] is False

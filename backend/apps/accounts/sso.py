@@ -142,6 +142,31 @@ def refresh_tokens(refresh_token: str) -> dict:
     return tokens
 
 
+def revoke_refresh_token(refresh_token: str) -> bool:
+    """Ask EVE SSO to revoke a refresh token (RFC 7009), so the grant no longer works anywhere.
+    Best effort: False when SSO is unconfigured, unreachable or refuses; the caller goes on."""
+    if not settings.EVE_CLIENT_ID:
+        return False
+    try:
+        endpoint = discovery().get("revocation_endpoint")
+        if not endpoint:
+            return False
+        resp = httpx.post(
+            endpoint,
+            data={"token": refresh_token, "token_type_hint": "refresh_token"},
+            auth=(settings.EVE_CLIENT_ID, settings.EVE_CLIENT_SECRET),
+            timeout=15,
+            headers=_headers(),
+        )
+    except (SsoError, httpx.HTTPError) as exc:
+        log.warning("token revocation failed: %s", exc)
+        return False
+    if resp.status_code != 200:
+        log.warning("token revocation failed: %s %s", resp.status_code, resp.text[:300])
+        return False
+    return True
+
+
 def _signing_key(token: str):
     jwks_uri = discovery()["jwks_uri"]
     client = _jwk_clients.get(jwks_uri)

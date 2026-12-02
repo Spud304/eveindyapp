@@ -54,6 +54,14 @@ export function useCharacterMutations() {
   }
 }
 
+/** Deletes the account and everything it owns; the server signs the session out. */
+export function useDeleteAccount() {
+  return useMutation({
+    mutationFn: async (confirm: string) => unwrap(await api.POST('/api/account/delete', { body: { confirm } })),
+    onSuccess: () => window.location.assign('/'),
+  })
+}
+
 // --- sync --------------------------------------------------------------------------------
 
 /** Polls every 5 s while a sync is queued or running, so the table fills in as feeds land. */

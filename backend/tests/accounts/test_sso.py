@@ -134,3 +134,37 @@ def test_login_page_explains_an_unreachable_sso(client, settings, monkeypatch):
     monkeypatch.setattr(sso, "discovery", fail)
     resp = client.get("/auth/login")
     assert resp.status_code == 503 and b"unreachable" in resp.content
+
+
+def test_revoke_posts_the_refresh_token_to_the_revocation_endpoint(monkeypatch, settings):
+    import httpx
+    from django.core.cache import cache
+
+    settings.EVE_CLIENT_ID, settings.EVE_CLIENT_SECRET = "id", "secret"
+    doc = {"authorization_endpoint": "a", "token_endpoint": "t", "jwks_uri": "j"}
+    cache.set(
+        sso.DISCOVERY_CACHE_KEY, {**doc, "revocation_endpoint": "https://sso.test/revoke"}, 60
+    )
+    sent = []
+
+    def post(url, **kw):
+        sent.append((url, kw["data"], kw["auth"]))
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(sso.httpx, "post", post)
+    assert sso.revoke_refresh_token("r") is True
+    assert sent == [
+        (
+            "https://sso.test/revoke",
+            {"token": "r", "token_type_hint": "refresh_token"},
+            ("id", "secret"),
+        )
+    ]
+    # Refused, or no endpoint advertised: reported, never raised.
+    monkeypatch.setattr(
+        sso.httpx, "post", lambda url, **kw: httpx.Response(400, request=httpx.Request("POST", url))
+    )
+    assert sso.revoke_refresh_token("r") is False
+    cache.set(sso.DISCOVERY_CACHE_KEY, doc, 60)
+    assert sso.revoke_refresh_token("r") is False
+    cache.clear()

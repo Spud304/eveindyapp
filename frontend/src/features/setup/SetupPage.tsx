@@ -5,6 +5,7 @@ import { useLocalCopy } from '@/hooks/useLocalCopy'
 import {
   useBuildRules,
   useCharacterMutations,
+  useDeleteAccount,
   useMe,
   useRefreshNow,
   useSaveBuildRules,
@@ -45,9 +46,43 @@ export function SetupPage() {
         <div className="flex min-w-0 flex-col gap-4">
           <CharactersPanel />
           <RulesPanel />
+          <DeleteAccountPanel />
         </div>
       </div>
     </>
+  )
+}
+
+// --- delete account ----------------------------------------------------------------------
+
+function DeleteAccountPanel() {
+  const me = useMe()
+  const remove = useDeleteAccount()
+  const [typed, setTyped] = useState('')
+  const name = me.data?.display_name ?? ''
+  const matches = name !== '' && typed.trim() === name
+  return (
+    <Panel title="Delete account" testId="setup.delete-account">
+      <div className="flex flex-col gap-2">
+        <p className="text-label text-muted">
+          Deletes your plans, stations, build rules and characters with everything synced for them, and revokes their ESI access at EVE. Corp data is kept only while
+          another account here can still read it. This cannot be undone.
+        </p>
+        <div className="flex items-center gap-2">
+          <Input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={`type ${name} to confirm`}
+            aria-label="account name to confirm deletion"
+            testId="setup.delete-account.confirm"
+          />
+          <Button variant="danger" disabled={!matches || remove.isPending} onClick={() => remove.mutate(typed)} testId="setup.delete-account.submit">
+            Delete account
+          </Button>
+        </div>
+        {remove.error ? <ErrorText error={remove.error} /> : null}
+      </div>
+    </Panel>
   )
 }
 
@@ -114,7 +149,7 @@ function CharactersPanel() {
                       small
                       variant="ghost"
                       onClick={() => {
-                        if (window.confirm(`Remove ${c.name}? Its token is deleted and its skills, assets and blueprints stop counting.`)) unlink.mutate(c.character_id)
+                        if (window.confirm(`Remove ${c.name}? Its ESI access is revoked, and its synced skills, assets, blueprints and jobs are deleted (jobs a plan tracks stay).`)) unlink.mutate(c.character_id)
                       }}
                     >
                       Remove

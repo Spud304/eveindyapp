@@ -29,27 +29,35 @@ def readable_corp_feeds(user: User) -> dict[int, set[Feed]]:
     return out
 
 
-def other_readers(user: User, feed: Feed) -> dict[int, int]:
-    """corporation_id -> how many other accounts also read this feed of a corp this account
-    reads. Reservation is per account, so their plans may count the same corp stock."""
-    from django.db.models import Count, Q
+def role_holders(corps, feed: Feed):
+    """CharacterRoles of linked characters with a working token that hold `feed`'s role in
+    one of `corps` (and are still in it): the characters whose accounts may read that feed."""
+    from django.db.models import Q
 
-    corps = [c for c, feeds in readable_corp_feeds(user).items() if feed in feeds]
-    if not corps:
-        return {}
     roles = next(cf.roles for cf in CORP_FEEDS if cf.feed == feed)
     has_role = Q()
     for role in roles:
         has_role |= Q(roles__contains=[role])
+    return CharacterRoles.objects.filter(
+        has_role,
+        corporation_id__in=corps,
+        character__corporation_id=F("corporation_id"),
+        character__user__isnull=False,
+        character__esi_token__isnull=False,
+        character__esi_token__refresh_failed_at__isnull=True,
+    )
+
+
+def other_readers(user: User, feed: Feed) -> dict[int, int]:
+    """corporation_id -> how many other accounts also read this feed of a corp this account
+    reads. Reservation is per account, so their plans may count the same corp stock."""
+    from django.db.models import Count
+
+    corps = [c for c, feeds in readable_corp_feeds(user).items() if feed in feeds]
+    if not corps:
+        return {}
     rows = (
-        CharacterRoles.objects.filter(
-            has_role,
-            corporation_id__in=corps,
-            character__corporation_id=F("corporation_id"),
-            character__user__isnull=False,
-            character__esi_token__isnull=False,
-            character__esi_token__refresh_failed_at__isnull=True,
-        )
+        role_holders(corps, feed)
         .exclude(character__user=user)
         .values("corporation_id")
         .annotate(accounts=Count("character__user", distinct=True))

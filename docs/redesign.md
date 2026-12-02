@@ -595,6 +595,20 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 - Tests in `tests/esidata/test_sync.py`: one corp fetch with two accounts in it; a Factory_Manager account's refresh uses its own token for corp jobs and leaves the Director-only feeds alone; a feed whose scope the account's own token lacks is skipped.
 - Live on the dev data: `sync_esi --all --feeds jobs` and `--account 1 --feeds jobs` each fetched the corp's jobs once through Starch Man (107 rows, about 7 s).
 
+**Step 3 (cleanup and account deletion), done 2026-12-02:**
+- `accounts/deletion.py`:
+  - `forget_character` drops a character's assets, blueprints, skills, roles and feed status, and its jobs that no plan links.
+  - `forget_unread_corps` drops each corp feed no linked character with a working token holds the role for any more (`access.role_holders`).
+  - `delete_account` deletes the account (plans, lines, job links, stations and rules cascade), forgets its characters, deletes them with their tokens, and drops the corp feeds left unread.
+- Token revocation: EVE SSO's metadata document lists `revocation_endpoint` (`https://login.eveonline.com/v2/oauth/revoke`, client_secret_basic, checked 2026-12-02). `sso.revoke_refresh_token` posts to it, best effort, after the deletion commits, so a rolled-back deletion revokes nothing.
+- Unlink revokes the token, forgets the character and drops corp feeds it was the last reader of. A transfer (owner hash changed) forgets the character's data, so its next owner never sees the old snapshots.
+- `manage.py delete_account <id>` shows what it would delete; `--yes` deletes.
+- `POST /api/account/delete` needs the account's name typed (`confirm`), then signs out. Setup has a "Delete account" panel with the typed confirmation.
+- Tests: `tests/planning/test_deletion.py` (9), the revocation request in `tests/accounts/test_sso.py`, and the Setup panel in `playwright_tests/test_setup.py`.
+- Browser suite: 31 of 34 passed.
+  - `test_delete_plan_asks_first` fails on master too.
+  - `test_items_tab_flips_one_item_for_this_plan` and `test_minerals_as_compressed_ore` passed when run again on their own; the ore test prices from the live Jita market, so its timing varies.
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).

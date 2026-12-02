@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.esi.client import EsiError, get_client
 
-from . import crypto
+from . import crypto, deletion
 from .models import EsiToken, EveCharacter, User
 from .sso import SsoIdentity
 
@@ -48,6 +48,8 @@ def upsert_character(identity: SsoIdentity, affiliation: dict | None = None) -> 
                 previous = char.user
                 log.info("character %s changed owner; detaching", char.character_id)
                 EsiToken.objects.filter(character=char).delete()
+                # The previous owner's snapshots and job history must not reach the new one.
+                deletion.forget_character(char.character_id)
                 char.user = None
                 if previous is not None and previous.main_character_id == char.character_id:
                     previous.main_character = None
@@ -105,9 +107,13 @@ def unlink_character(user: User, character: EveCharacter) -> None:
     if user.main_character_id == character.character_id:
         raise LinkError("choose another main character before removing this one")
     with transaction.atomic():
+        deletion.revoke_later(deletion.stored_refresh_tokens([character]))
         EsiToken.objects.filter(character=character).delete()
+        corps = deletion.character_corps(character)
+        deletion.forget_character(character.character_id)
         character.user = None
         character.save(update_fields=["user"])
+        deletion.forget_unread_corps(corps)
 
 
 def set_main_character(user: User, character: EveCharacter) -> None:
