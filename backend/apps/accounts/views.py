@@ -1,7 +1,7 @@
 """SSO login and character linking.
 
 - `/auth/login`: publicData only. Proves who you are and logs you into the account the
-  character belongs to (created on first login). Anyone with an EVE account may sign up.
+  character belongs to (created on first login). SIGNUP_ALLOW decides who may (`signup.py`).
 - `/auth/login?mode=link`: signed in; requests the industry scopes and stores the refresh
   token, attaching the character to your account. Use it for your main too.
 """
@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 
-from . import services, sso
+from . import services, signup, sso
 from .models import User
 
 log = logging.getLogger(__name__)
@@ -129,6 +129,9 @@ def callback_view(request: HttpRequest) -> HttpResponse:
         _queue_first_sync(cast(User, request.user).pk)
         return redirect(next_url)
 
+    if reason := signup.refusal(character):
+        log.info("sign-in refused for %s: %s", character.character_id, reason)
+        return _error(reason, 403)
     user = services.ensure_user(character)
     auth_login(request, user, backend=BACKEND)
     return redirect(next_url)

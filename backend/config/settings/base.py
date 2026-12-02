@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from environs import Env
 
 from apps.sde import constants as sde_constants
@@ -148,6 +149,19 @@ EVE_CHARACTER_SCOPES = env.list(
 )
 # Explicit redirect URI; when empty it is built from the request host.
 EVE_CALLBACK_URL = env.str("EVE_CALLBACK_URL", "")
+# Who may sign in with EVE SSO (accounts/signup.py), comma-separated: character:<id>,
+# corporation:<id>, alliance:<id>, or * for anyone. Empty (the default): only the first account,
+# so a self-hosted copy stays its owner's. Not used when the gateway header logs people in.
+SIGNUP_ALLOW: list[str] = [e.strip() for e in env.list("SIGNUP_ALLOW", []) if e.strip()]
+for _entry in SIGNUP_ALLOW:
+    _kind, _, _id = _entry.partition(":")
+    if _entry != "*" and (
+        _kind not in ("character", "corporation", "alliance") or not _id.isdigit()
+    ):
+        raise ImproperlyConfigured(
+            f"SIGNUP_ALLOW entry {_entry!r}: use character:<id>, corporation:<id>, "
+            "alliance:<id> or *"
+        )
 PUBLIC_ORIGIN = env.str("PUBLIC_ORIGIN", "").rstrip("/")
 ESI_BASE_URL = env.str("ESI_BASE_URL", "https://esi.evetech.net")
 ESI_COMPAT_DATE = env.str("ESI_COMPAT_DATE", "2026-08-18")

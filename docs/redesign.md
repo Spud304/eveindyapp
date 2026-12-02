@@ -622,6 +622,15 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 - Tests: `tests/planning/test_idle.py` (5).
 - Live on the dev data: migration applied; `cleanup_accounts` says it is off. With 30 / 180 set, a dry run finds no idle account.
 
+**Step 5 (signup allowlist), done 2026-12-02:**
+- `SIGNUP_ALLOW` (`config/settings/base.py`, `deploy/.env.example`): `character:<id>`, `corporation:<id>`, `alliance:<id>` or `*`. A malformed entry stops startup (`ImproperlyConfigured`).
+- `accounts/signup.refusal` runs in the SSO callback's login branch on every login, after the affiliation is refreshed; a refused login gets a 403 page.
+  - Empty: a character already on an account logs in; a new account is created only while no account has characters. An admin made with `createsuperuser` has none, so it does not block the owner's first login.
+  - Set: the logging-in character's id, corp or alliance must match, so a character that left an allowed corp is refused at its next login.
+  - `?mode=link` is not checked, and neither is dev-login (dev only).
+- Tests in `tests/accounts/test_accounts.py`: empty, a list, `*`, linking, and bad entries. They replace the old test that asserted there was no gate.
+- Not checked with a real EVE login: the dev server needs a registered callback, and the callback path is covered by the tests through a faked SSO exchange.
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).

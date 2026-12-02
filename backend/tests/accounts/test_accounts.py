@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.accounts import crypto, services, sso, tokens, views
+from apps.accounts import crypto, services, sso, tokens
 from apps.accounts.models import EsiToken, EveCharacter, User
 
 from .conftest import ALT_ID, MAIN_ID
@@ -266,6 +266,71 @@ def test_derived_key_changes_with_secret_key(settings):
         crypto.decrypt(encrypted)
 
 
-def test_views_module_has_no_admission_gate():
-    # Anyone with an EVE account may sign up (docs/redesign.md: "for me and anyone").
-    assert not hasattr(views, "_denied")
+# --- who may sign in (SIGNUP_ALLOW) ------------------------------------------------------------
+
+
+@pytest.fixture
+def sso_login(client, sso_ok, monkeypatch):
+    """A fresh SSO login as this character, in this corp."""
+
+    def _login(character_id, name, corporation_id=98000001):
+        sso_ok.update(character_id=character_id, name=name, owner=f"owner-{character_id}")
+        monkeypatch.setattr(
+            services, "fetch_affiliation", lambda cid: {"corporation_id": corporation_id}
+        )
+        client.post("/auth/logout")
+        return client.get("/auth/callback", {"state": start(client), "code": "c"})
+
+    return _login
+
+
+def test_by_default_only_the_first_account_signs_up(sso_login, settings):
+    settings.SIGNUP_ALLOW = []
+    User.objects.create_superuser("admin", password="x")  # no characters: not the first account
+    assert sso_login(MAIN_ID, "Spud").status_code == 302
+    refused = sso_login(ALT_ID, "Stranger")
+    assert refused.status_code == 403 and b"SIGNUP_ALLOW" in refused.content
+    assert not EveCharacter.objects.get(pk=ALT_ID).user_id
+    assert sso_login(MAIN_ID, "Spud").status_code == 302  # the owner still can
+
+
+def test_allowlist_by_corporation_checked_at_every_login(client, sso_login, settings):
+    settings.SIGNUP_ALLOW = ["corporation:98000001", f"character:{ALT_ID}"]
+    assert sso_login(MAIN_ID, "Spud").status_code == 302
+    assert sso_login(ALT_ID, "Listed", corporation_id=98000999).status_code == 302
+    assert sso_login(90000003, "Outsider", 98000999).status_code == 403
+    # Spud left the corp: the next login is refused, though the account exists.
+    assert sso_login(MAIN_ID, "Spud", corporation_id=98000999).status_code == 403
+    assert client.get("/api/me").json()["authenticated"] is False
+
+
+def test_star_lets_anyone_sign_up(sso_login, settings):
+    settings.SIGNUP_ALLOW = ["*"]
+    assert sso_login(MAIN_ID, "Spud").status_code == 302
+    assert sso_login(ALT_ID, "Anyone", corporation_id=98000999).status_code == 302
+    assert User.objects.filter(characters__isnull=False).count() == 2
+
+
+def test_linking_a_character_is_not_gated(client, sso_ok, login_as, settings):
+    settings.SIGNUP_ALLOW = ["character:1"]
+    login_as()
+    sso_ok.update(character_id=ALT_ID, name="Alt", scopes=INDUSTRY_SCOPES)
+    resp = client.get("/auth/callback", {"state": start(client, "link"), "code": "c"})
+    assert resp.status_code == 302
+    assert EveCharacter.objects.get(pk=ALT_ID).user_id is not None
+
+
+@pytest.mark.parametrize("value", ["corp:1", "character:abc", "everyone"])
+def test_a_bad_allowlist_entry_stops_startup(value):
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "SIGNUP_ALLOW": value, "DJANGO_SETTINGS_MODULE": "config.settings.test"}
+    run = subprocess.run(
+        [sys.executable, "-c", "import django; django.setup()"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode != 0 and "SIGNUP_ALLOW entry" in run.stderr
