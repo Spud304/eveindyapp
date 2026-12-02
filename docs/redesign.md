@@ -674,6 +674,15 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 - Checked with the owner's real sign-in: account 1 created for gateway Member 1 (main Spud Bathana). Starch Man linked through the prod EVE application with all 11 scopes. The first sync ran 9 feeds (character and corp), none failed.
 - Left: no backups yet for the hosted database or its `deploy/.env`, which holds the only copy of the hosted `TOKEN_ENCRYPTION_KEY`.
 
+**Step 8 (moving the owner's data), done 2026-12-02:**
+- `planning/transfer.py`, `manage.py export_account <id>` (JSON to stdout) and `import_account <id> <file|->`.
+  - Carried: build rules, stations, plans with lines, and job links together with their industry job rows, since ESI stops serving old completed jobs.
+  - Station ids in `Plan.station_ids` are remapped. A job the target already has is kept as it is. Link-shared plans get a new token, because old links point at the old site. Import refuses an account that already has plans or stations, and an export of another format version.
+  - Not carried: characters, tokens, ESI snapshots. The characters are linked again on the new instance and sync there.
+- Tests: `tests/planning/test_transfer.py` (4).
+- Done for the owner: dev account 1 (Starch Man) exported and imported into hosted account 1 (main Spud Bathana): 4 stations, 6 plans, 7 lines, 58 job links. No job rows needed adding, because the hosted sync already had all 58 jobs. Every plan computes on the hosted instance without errors.
+- Hosted results differ from dev until the owner links Potato Ricer, Industrial Fryer and Abyssal Chad there (their skills, slots, personal stock and BPCs). For example, dread bomb buys 19 items on the hosted instance and 6 in dev, and dreadbatch 1 has 33 jobs against 54.
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).
