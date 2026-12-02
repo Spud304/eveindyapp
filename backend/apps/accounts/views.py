@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 
-from . import services, signup, sso
+from . import gateway, services, signup, sso
 from .models import User
 
 log = logging.getLogger(__name__)
@@ -147,7 +147,7 @@ def logout_view(request: HttpRequest) -> HttpResponse:
     auth_logout(request)
     if settings.TRUSTED_IDENTITY_HEADER:
         # The gateway's headers would sign straight back in; signing out happens there.
-        return redirect(settings.GATEWAY_URL or "/")
+        return redirect(gateway.logout_url())
     return redirect("/")
 
 

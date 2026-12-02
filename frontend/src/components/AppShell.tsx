@@ -59,10 +59,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
               <button
                 type="button"
-                onClick={() => void logout(me.data?.gateway_url)}
+                onClick={() => void logout(me.data?.gateway_logout_url)}
                 className="hover:text-fg"
                 data-testid="shell.logout"
-                title={me.data?.gateway_url ? 'sign out at EVE Gateway, which ends access to every app' : undefined}
+                title={me.data?.gateway_logout_url ? 'sign out at EVE Gateway, which ends access to every app' : undefined}
               >
                 Log out
               </button>

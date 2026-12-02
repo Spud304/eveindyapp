@@ -49,11 +49,15 @@ api.use(csrf)
 api.use(gateway)
 
 /** Logout is POST-only (a GET link could be triggered by any page). Behind EVE Gateway the
- *  session ends there instead (`gatewayUrl`), since its headers would sign straight back in. */
-export async function logout(gatewayUrl?: string | null) {
+ *  session ends at its sign-out page instead, since its headers would sign straight back in. */
+export async function logout(gatewayLogoutUrl?: string | null) {
   const token = readCookie('csrftoken')
-  await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: token ? { 'X-CSRFToken': token } : {} })
-  window.location.assign(gatewayUrl ?? '/')
+  try {
+    // Not followed: behind the gateway the server redirects cross-origin, which CORS would fail.
+    await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: token ? { 'X-CSRFToken': token } : {} })
+  } finally {
+    window.location.assign(gatewayLogoutUrl ?? '/')
+  }
 }
 
 /** The server's message: a string from our HttpErrors, or django-ninja's list of field errors on a 422. */

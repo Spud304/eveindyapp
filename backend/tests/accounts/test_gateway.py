@@ -48,7 +48,7 @@ def test_headers_are_ignored_when_header_mode_is_off(client, settings):
 def test_first_request_creates_one_account_per_member(client):
     first = me(client, **member())
     assert first["authenticated"] and first["display_name"] == "Spud"
-    assert first["gateway_url"] == "https://eve.gateway.test"
+    assert first["gateway_logout_url"] == "https://eve.gateway.test/auth/logout"
     user = User.objects.get()
     assert user.gateway_member_id == "7" and user.main_character_id == MAIN_ID
     assert client.get("/api/plans", **member()).status_code == 200
@@ -116,7 +116,7 @@ def test_login_only_links_characters_and_logout_goes_to_the_gateway(client, monk
     resp = client.get("/auth/login", {"mode": "link"}, **member())
     assert resp["Location"] == "https://sso.test/authorize"
     resp = client.post("/auth/logout", **member())
-    assert resp.status_code == 302 and resp["Location"] == "https://eve.gateway.test"
+    assert resp.status_code == 302 and resp["Location"] == "https://eve.gateway.test/auth/logout"
 
 
 def test_header_mode_off_keeps_the_old_login_and_logout(client, settings, monkeypatch):
@@ -126,4 +126,4 @@ def test_header_mode_off_keeps_the_old_login_and_logout(client, settings, monkey
     monkeypatch.setattr(sso, "build_authorize_url", lambda **kw: "https://sso.test/authorize")
     assert client.get("/auth/login")["Location"] == "https://sso.test/authorize"
     assert Client().post("/auth/logout")["Location"] == "/"
-    assert me(client)["gateway_url"] is None
+    assert me(client)["gateway_logout_url"] is None

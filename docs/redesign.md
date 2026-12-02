@@ -515,7 +515,7 @@ Planned, not built. Replaces D3. Decided by the owner on 2026-12-02. The gateway
   - The setting does nothing in header mode: there, the gateway decides who gets in.
 - **Gateway login (header mode).** `TRUSTED_IDENTITY_HEADER` is on or off, and off by default. The headers are the gateway's fixed contract (gateway commit c147bf7, its README "Indy App integration"): `X-Gateway-Member-Id`, `X-Gateway-Main-Character-Id`, `X-Gateway-Main-Character-Name` and `X-Gateway-Main-Owner-Hash`. Django reads them as `HTTP_X_GATEWAY_*`. The gateway's Caddy strips client-sent `X-Gateway-*` headers on every request, gated or not.
   - When the setting is on, the header is the only way to log in. `/auth/login` without `mode=link` is disabled, and SSO is used only for `?mode=link` (ESI scopes).
-  - Log out ends Indy's session and sends the browser to the gateway's Portal (`GATEWAY_URL`), where signing out ends every App. The gateway's own logout is a POST guarded by the Portal's CSRF cookie, so Indy cannot call it. Logging out of Indy alone would sign straight back in from the header.
+  - Log out ends Indy's session and sends the browser to the gateway's sign-out page, `<GATEWAY_URL>/auth/logout` (gateway commit 1d2f951): a GET there asks to sign out of the Gateway and every App, and its button does the CSRF-protected POST. Logging out of Indy alone would sign straight back in from the header.
   - Gated paths always carry the headers, because a request without them never reaches Indy. A middleware logs the session out when the Member id is missing there or differs from the session's.
   - Public paths are `/shared/*`, `/api/shared/*`, `/api/me` and `/api/health`. The gateway sends the headers there only for a signed-in Member holding the Indy grant, so a missing header on those paths means an anonymous request. It must not log the session out, and the request is served as anonymous. The frontend's own files (`/assets/*`, `/favicon.svg`) carry no headers.
   - When an API `fetch()` hits the gate, the gateway answers 401 (signed out) or 403 (no Indy grant); it does not redirect. The frontend reloads the page on a 401, so the gateway's sign-in redirect for page loads takes over, and shows a "no access to the Indy App" message on a 403.
@@ -637,10 +637,25 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - Same Member as the session: nothing to do.
   - A new or different Member id: find the account by Member id; else upsert the main from the headers (a changed owner hash detaches it, as a transfer), adopt its account if it has no Member, or create one. An account tied to another Member gets a 409 text page; a missing main id or owner hash gets a 400.
   - No headers: on `/shared/*`, `/api/shared/*`, `/api/me` and `/api/health` the request is anonymous and the session is kept; elsewhere the session is logged out.
-  - `/auth/login` without `mode=link` redirects to `next`, and the callback refuses a login (only links). `/auth/logout` redirects to `GATEWAY_URL`. `/api/me` returns `gateway_url`, and the shell's Log out goes there.
+  - `/auth/login` without `mode=link` redirects to `next`, and the callback refuses a login (only links). `/auth/logout` redirects to `<GATEWAY_URL>/auth/logout`, the gateway's sign-out page. `/api/me` returns `gateway_logout_url`, and the shell's Log out goes there.
   - Frontend: an API response that is a plain-text 401 or 403 (the gateway's; the app's own errors are JSON or, for CSRF, HTML) reloads the page at most once a minute, so the gateway's sign-in redirect or no-access page takes over (`isGateResponse` in `lib/api/client.ts`).
 - Tests: `tests/accounts/test_gateway.py` (11) and `lib/api/client.test.ts`. Backend 451 passed; shell and setup browser tests passed with header mode off.
-- Not checked yet: through the gateway's dev stack with real headers (step 9).
+- Log out changed after review by the gateway session: it goes to `<GATEWAY_URL>/auth/logout`, the gateway's sign-out confirmation page (gateway commit 1d2f951); `/api/me` field `gateway_logout_url`.
+
+**Step 9 (end to end through the gateway's dev stack), done 2026-12-02:**
+- Setup: Indy's Django on 127.0.0.1:8000 with `TRUSTED_IDENTITY_HEADER=true` and `GATEWAY_URL=http://eve.localhost:8480`, Indy's Vite on 5050, the gateway's dev stack (Caddy on 8480, Django on 8100, Vite on 5180). Members came from three gateway Invites (two with the `indy` grant, one without) and gateway dev-login with ids 900000061-63. Driven in the desktop app's browser pane.
+- Passed:
+  - Signed out: `http://indy.eve.localhost:8480/plans` redirects to the gateway's sign-in with `next` back to Indy.
+  - Adoption: an Indy account made beforehand for 900000061 (owner hash `dev-owner`, with a plan) was adopted on the Member's first request, plan included; `gateway_member_id` set.
+  - New Member: 900000062 got a new, empty account.
+  - Member change mid-session: switching the gateway session from 61 to 62 switched the same Indy tab to 62's account on its next request.
+  - Writes through the gate: PATCH 200, POST 201.
+  - Log out: Indy's Log out lands on the gateway's "Sign PW Adopt out of the Gateway and every App?" page; after signing out there, `/api/me` is anonymous and a gated fetch gets the gateway's plain-text 401.
+  - Share link signed out: `/shared/<token>` renders read-only with names hidden; `/api/shared/<token>` 200.
+  - No grant: with the gateway session switched to a Member without the grant, the open Indy tab's next fetch got the gateway's 403, the page reloaded once, and the gateway's "No access to Indy App" page (403) took over. That Member never got an Indy account.
+- Found and fixed: Log out did nothing behind the gateway. Its `fetch` followed the server's redirect to the gateway's origin, CORS refused it, and the page never navigated. It now uses `redirect: 'manual'` and navigates in a `finally`.
+- Seen, harmless: Vite's live-reload socket does not connect through the gateway's Caddy (dev only).
+- Afterwards Indy's Django was put back in normal mode; shell and setup browser tests passed (8).
 
 ## Open questions
 - Exact list of tier/category build switches.

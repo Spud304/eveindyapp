@@ -42,6 +42,11 @@ class MemberConflict(GatewayError):
     status = 409
 
 
+def logout_url() -> str:
+    """The gateway's sign-out page: a GET asks "Sign out of the Gateway and every App?"."""
+    return f"{settings.GATEWAY_URL}/auth/logout" if settings.GATEWAY_URL else "/"
+
+
 def is_public(path: str) -> bool:
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 

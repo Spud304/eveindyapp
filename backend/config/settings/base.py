@@ -154,7 +154,7 @@ EVE_CALLBACK_URL = env.str("EVE_CALLBACK_URL", "")
 # EVE SSO, which then only links characters. Only safe when nothing but the gateway's Caddy can
 # reach the app, since anyone else could send the headers. Off by default.
 TRUSTED_IDENTITY_HEADER = env.bool("TRUSTED_IDENTITY_HEADER", False)
-# The gateway's Portal, where "Sign out" goes in header mode (signing out there ends every App).
+# The gateway's Portal origin; Log out goes to its sign-out page (<GATEWAY_URL>/auth/logout).
 GATEWAY_URL = env.str("GATEWAY_URL", "").rstrip("/")
 # Who may sign in with EVE SSO (accounts/signup.py), comma-separated: character:<id>,
 # corporation:<id>, alliance:<id>, or * for anyone. Empty (the default): only the first account,
