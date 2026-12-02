@@ -513,16 +513,18 @@ Planned, not built. Replaces D3. Decided by the owner on 2026-12-02. The gateway
   - When it is set, the character logging in must match it. This is checked at every SSO login, using the affiliation the login already fetches. A character that left an allowed corp is refused at its next login, and its open session runs out on its own.
   - Linking alts with `?mode=link` is not gated.
   - The setting does nothing in header mode: there, the gateway decides who gets in.
-- **Gateway login (header mode).** `TRUSTED_IDENTITY_HEADER`, off by default, is the name of the header that carries the gateway Member id. The main character id and name headers are named next to it; the exact names will be agreed with the gateway when its Caddyfile is written.
+- **Gateway login (header mode).** `TRUSTED_IDENTITY_HEADER` is on or off, and off by default. The headers are the gateway's fixed contract (gateway commit c147bf7, its README "Indy App integration"): `X-Gateway-Member-Id`, `X-Gateway-Main-Character-Id`, `X-Gateway-Main-Character-Name` and `X-Gateway-Main-Owner-Hash`. Django reads them as `HTTP_X_GATEWAY_*`. The gateway's Caddy strips client-sent `X-Gateway-*` headers on every request, gated or not.
   - When the setting is on, the header is the only way to log in. `/auth/login` without `mode=link` is disabled, and SSO is used only for `?mode=link` (ESI scopes).
   - Logout sends the browser to the gateway's logout (`GATEWAY_LOGOUT_URL`). Logging out of Indy alone would sign straight back in from the header.
-  - A middleware logs the session out when the header is missing or carries a different Member id. `/shared/*` and `/api/shared/*` work without it, and so do `/api/health` and an anonymous `/api/me`.
+  - Gated paths always carry the headers, because a request without them never reaches Indy. A middleware logs the session out when the Member id is missing there or differs from the session's.
+  - Public paths are `/shared/*`, `/api/shared/*`, `/api/me` and `/api/health`. The gateway sends the headers there only for a signed-in Member holding the Indy grant, so a missing header on those paths means an anonymous request. It must not log the session out, and the request is served as anonymous. The frontend's own files (`/assets/*`, `/favicon.svg`) carry no headers.
+  - When an API `fetch()` hits the gate, the gateway answers 401 (signed out) or 403 (no Indy grant); it does not redirect. The frontend reloads the page on a 401, so the gateway's sign-in redirect for page loads takes over, and shows a "no access to the Indy App" message on a 403.
   - `User.gateway_member_id` is unique and nullable: one account per Member.
   - First header login for a Member:
     - If the main character already belongs to an account with no `gateway_member_id`, that account is adopted.
     - If the account belongs to a different Member, the request gets a 409 page naming the conflict, for an admin to resolve.
     - Otherwise a new account is created with that main.
-  - Adopting needs proof that the same person still owns the character. The gateway must also pass the main's owner hash, and an account is adopted only when the hash matches the stored one. Without the hash, someone who bought the character would get the previous owner's account. **This needs a change to the gateway README**, which today lists only the Member id, main id and name.
+  - Adopting needs proof that the same person still owns the character, so an account is adopted only when `X-Gateway-Main-Owner-Hash` matches the stored owner hash. Without that check, someone who bought the character would get the previous owner's account. A hash that differs is treated as a transfer, as an SSO login treats it today.
   - The Indy character list and the gateway's character list may differ. Indy never reads the gateway's.
   - Indy trusts the header only because nothing but the gateway's Caddy can reach it: the proxy compose override publishes no ports. Turning the setting on for a copy that is reachable directly would let anyone log in as anyone, so the deploy docs must say so.
 - **Moving the owner's data.** The hosted instance has its own EVE application, and refresh tokens only refresh with the application that issued them. So the owner's plans, lines, stations and build rules move with `export_account` / `import_account` (JSON), and characters are linked again on the hosted instance. Game ids (types, locations, item ids) carry over as is; a picked BPC that no longer exists gets the existing "not found in your library" handling. The dev database stays the dev copy.
@@ -543,7 +545,7 @@ Every API route, the plan-input assembly, the tracker, the syncs and the command
 
 Also found:
 - `sync_esi --all` runs accounts one after another in one process. With many accounts a run can outlast its 10-minute interval, and the advisory lock then skips runs silently. Log a skipped run and time each run.
-- Session and CSRF cookies use Django's default names. The gateway's cookie is scoped to `.eve.the-fry-cooks.kitchen` and would reach Indy, so they would collide if the gateway uses the same names. Rename Indy's cookies (`indy_sessionid`, `indy_csrftoken`).
+- Session and CSRF cookies use Django's default names. No collision with the gateway: its cookies are `eve_gateway_session` (on the parent zone) and `eve_gateway_csrftoken` (Portal only), so Indy's keep their names.
 - `PUBLIC_ORIGIN` is set but nothing reads it.
 - The ESI User-Agent contact (L14) matters more on a public, multi-account instance.
 
@@ -554,15 +556,17 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 3. **Cleanup:** the unlink/transfer cleanup, the account deletion service (with token revocation if the endpoint exists), the `delete_account` command and the Setup "Delete account" button.
 4. **Idle accounts:** `last_seen_at`, the two settings (off by default), the pause in sync selection and the daily cron command.
 5. **Signup allowlist:** `SIGNUP_ALLOW`, checked in the SSO callback, with tests for empty, list and `*`.
-6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware, adoption with the owner-hash check, `GATEWAY_LOGOUT_URL` and the disabled `/auth/login`. Tested with the test client setting headers. Needs the owner hash added to the gateway's header list first.
+6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware (with the public-path rule), adoption with the owner-hash check, `GATEWAY_LOGOUT_URL`, the disabled `/auth/login`, and 401/403 handling in the frontend. Tested with the test client setting headers.
 7. **Hosted deploy:**
    - Indy's own Caddy serves the frontend over plain HTTP inside the network; TLS belongs to nginx-proxy-manager.
    - A proxy compose override joins `eve-apps` and publishes no ports.
-   - The cookie names from the audit.
    - The hosted EVE application with its `/callback`, `DOMAIN` set, and the User-Agent contact.
    - Check the homelab's ports before deploying (nginx-proxy-manager owns 80/443, and aa-docker uses 8000). Ask the owner before connecting.
 8. **Move the owner's data:** `export_account` / `import_account`, then re-link the characters on the hosted instance.
-9. **Verify end to end** through the gateway's dev stack on `indy.eve.localhost` (gateway build step 5): signed out, no grant, first login adopting an account, a Member change mid-session, logout, and share links without a login.
+9. **Verify end to end** through the gateway's dev stack: signed out, no grant, first login adopting an account, a Member change mid-session, logout, and share links without a login.
+   - `http://indy.eve.localhost:8480` goes through the gateway's Caddy to `host.docker.internal:5050`, i.e. Indy's own Vite from `make run`.
+   - Gateway dev-login takes ids 900000001–900000099, and 900000001 is a declared Admin there.
+   - Linking a character through real SSO on that host needs `http://indy.eve.localhost:8480/callback` added to Indy's dev EVE application; it has only `http://localhost:5050/callback` today.
 
 ### Progress
 **Step 1 (isolation fixes), done 2026-12-02:**
