@@ -427,6 +427,7 @@ Step 4 is done apart from per-plan sharing views (step 7).
 - Only `web` builds the backend image; `worker` and `scheduler` use it. All three building it at once failed with containerd "parent snapshot does not exist".
 - Checked locally with throwaway settings (project `eveindy-prodtest`, ports 8081 / 8444, removed afterwards), starting with no backend image: migrations, health, the app and SPA deep links, the SSO redirect with the https callback, dev-login 404, admin and static files, http → https, the worker and scheduler starting, and `sync_esi --public` from the container (16k prices, 33k cost indices). Not checked: a real SSO login (needs a registered domain callback) and the SDE import (a large download).
 - Decided (2026-11-04): the app runs on localhost for the user only; no server deploy for now. The production stack stays ready.
+- Changed (2026-12-02): the app will be hosted on the homelab behind EVE Gateway (`G:\evegateway`), a single EVE SSO portal in front of this app and CapNav. The homelab's nginx-proxy-manager owns :80/:443, so the deploy's own Caddy/ACME setup needs rework. How this app takes the gateway's login and what replaces D3: "Hosted and self-hosted (2026-12-02)".
 - So that it stays synced on localhost, `deploy/docker-compose.dev.yml` also runs the worker and the scheduler: the backend image with `backend/` mounted over `/app` (the image's virtualenv moved to `/opt/venv` for this), dev settings, your user id. The worker runs under `watchfiles` and restarts when backend Python changes. Checked: a sync queued from runserver's side was run by the container worker (19 feeds, all ok, tokens decrypt), a crontab job ran in the scheduler, the worker restarted on a file change, and the production image still starts uvicorn, Celery and supercronic from `/opt/venv`.
 - Never create `deploy/.env` on a dev machine: the dev backend reads it too (`config/settings/base.py`), and its production `EVE_CALLBACK_URL` would break dev login.
 
@@ -451,7 +452,7 @@ Step 4 is done apart from per-plan sharing views (step 7).
 ## Decisions (panel review, 2026-11-03)
 Review in `docs/reviews/2026-11-03-panel-review/` (report, brief, seven reviewers' findings).
 - **Invention with characters of different skill (D2):** invention jobs are pinned to the characters whose chance the attempts were computed from, and the reason says so. Rejected: computing attempts per scheduled character (a second planning pass). Attempts stay the expected value `ceil(bpcs / chance)`; a confidence margin is not planned.
-- **Deployment model (D3):** other users run their own deploy (self-hosted, like Wanderer), not a shared site. So the production stack must be safe for someone else to run as is; hardening for many accounts on one instance is not a goal.
+- **Deployment model (D3):** other users run their own deploy (self-hosted, like Wanderer), not a shared site. So the production stack must be safe for someone else to run as is; hardening for many accounts on one instance is not a goal. **Replaced 2026-12-02** by "Hosted and self-hosted (2026-12-02)": both a hosted instance with many accounts and self-hosted copies.
 - **Token key and backups (D4):** set an explicit `TOKEN_ENCRYPTION_KEY` and a random `SECRET_KEY` in `backend/.env`, re-encrypt the stored tokens from the derived key with a one-off script, and back up the dev database together with `backend/.env`. Rejected: re-linking the characters instead of the script; accepting the derived key.
 - **Mechanics questions (D1), checked against the client and SDE instead of in game:**
   - Rig security multiplier on cost: settled. Every type with the engineering rig cost bonus (attr 2595, 111 types) has effect 6842 `structureEngineeringRigSecurityModification`, which multiplies 2593 / 2594 / 2595 by `securityModifier` (2358); reactor rigs have 6976 for 2713 / 2714. 2358 resolves to attr 2355 / 2356 / 2357 by system security (`dogma/attributes/securityModifierAttribute.py`). The engine's `station_bonuses` already applies it to cost. [SDE build 3667080][client]
@@ -485,8 +486,85 @@ What changed from the review (`docs/reviews/2026-11-03-panel-review/`; item ids 
 - L15: release the `edit` mutation queue once the PATCH returns.
 - Warn when a picked BPC disappears instead of skipping it silently.
 - Some POS structures list themselves as their own material in the SDE: not investigated.
-- Waiting on the owner: X7 (the item_id check below), L14 (User-Agent contact), and how a self-hosted copy limits signup (L19).
+- Waiting on the owner: X7 (the item_id check below) and L14 (User-Agent contact). L19 (signup limits) was decided 2026-12-02: "Hosted and self-hosted (2026-12-02)".
+
+## Hosted and self-hosted (2026-12-02)
+Planned, not built. Replaces D3. Decided by the owner on 2026-12-02 unless a line says "proposed". The gateway side is in `G:\evegateway` (README "Indy App integration", ADR 0001: Apps stay runnable without the gateway).
+
+### Decisions
+- **Two ways to run it.** The hosted instance at `indy.eve.the-fry-cooks.kitchen` runs behind EVE Gateway with many accounts. Self-hosted copies run without the gateway, as today. It is one codebase: settings switch the differences, and every new setting defaults to today's behaviour.
+- **Accounts are the isolation boundary.** Plans, stations, build rules, job links and shares belong to one account. Character snapshots are readable only by the account that owns the character. Hardening for many accounts on one instance is now a goal.
+- **Corp data stays role-based, one copy per corp.** An account reads a corp feed only if one of its characters, with a working token, holds that feed's ESI role in the corp (`esidata/access.py`, unchanged). Each corp is synced once per run, not once per account.
+- **Outside the corp:** someone with access who is not in your corp has their own account and plans. They see yours only through a view-only share; today that is the link share, which uses aliases. Planning with another account's characters or slots, per-person shares and editors are not planned.
+- **Job matching (proposed, owner to confirm):** jobs are auto-linked to the active plan only if one of the account's own characters installed them. Other readable corp jobs can be linked by hand on the Progress tab. Today two accounts in one corp both count every matching corp job.
+- **Corp stock reservation (proposed, owner to confirm):** reservation stays per account. Corp stock, BPOs and BPC runs that another account on the instance also plans from carry a note saying so. Corp-wide reservation would need its own design.
+- **Idle accounts.** The gateway never tells Indy that a Member was removed, so Indy decides from activity. `User.last_seen_at` is set by any authenticated request (written at most once an hour).
+  - After `IDLE_PAUSE_DAYS` without a visit, the account's characters and the corps only it reads stop syncing. A visit resumes syncing.
+  - After `IDLE_DELETE_DAYS`, the account is deleted (below).
+  - Both settings are off by default, so a self-hosted owner never loses data. The hosted instance sets 30 and 180 days.
+  - A daily cron job runs it and logs what it paused and deleted.
+- **Account deletion.** One service backs a "Delete account" button on Setup (with typed confirmation), the idle cleanup and a `delete_account` command.
+  - It removes plans (with lines, job links and shares), stations, build rules, the account's characters and their snapshots (assets, blueprints, skills, roles, feed status, jobs), and the ESI tokens.
+  - It revokes each refresh token at EVE SSO first, if the SSO metadata document lists a revocation endpoint. That endpoint is not verified yet; check it before building.
+  - Corp snapshots stay while another account can still read them, and are deleted otherwise.
+- **Unlink and transfer clean up.** Unlinking or transferring a character deletes its snapshots, skills, roles and feed status. Job history is kept only for jobs that are linked to a plan. Today these rows stay, and the next owner of a transferred character sees the old owner's jobs.
+- **Signup on self-hosted copies (L19).** `SIGNUP_ALLOW` takes a list of `character:<id>`, `corporation:<id>` and `alliance:<id>` entries, or `*`.
+  - When it is empty (the default), the first account can be created and no further ones. Existing accounts keep logging in.
+  - When it is set, the character logging in must match it. This is checked at every SSO login, using the affiliation the login already fetches. A character that left an allowed corp is refused at its next login, and its open session runs out on its own.
+  - Linking alts with `?mode=link` is not gated.
+  - The setting does nothing in header mode: there, the gateway decides who gets in.
+- **Gateway login (header mode).** `TRUSTED_IDENTITY_HEADER`, off by default, is the name of the header that carries the gateway Member id. The main character id and name headers are named next to it; the exact names will be agreed with the gateway when its Caddyfile is written.
+  - When the setting is on, the header is the only way to log in. `/auth/login` without `mode=link` is disabled, and SSO is used only for `?mode=link` (ESI scopes).
+  - Logout sends the browser to the gateway's logout (`GATEWAY_LOGOUT_URL`). Logging out of Indy alone would sign straight back in from the header.
+  - A middleware logs the session out when the header is missing or carries a different Member id. `/shared/*` and `/api/shared/*` work without it, and so do `/api/health` and an anonymous `/api/me`.
+  - `User.gateway_member_id` is unique and nullable: one account per Member.
+  - First header login for a Member:
+    - If the main character already belongs to an account with no `gateway_member_id`, that account is adopted.
+    - If the account belongs to a different Member, the request gets a 409 page naming the conflict, for an admin to resolve.
+    - Otherwise a new account is created with that main.
+  - Adopting needs proof that the same person still owns the character. The gateway must also pass the main's owner hash, and an account is adopted only when the hash matches the stored one. Without the hash, someone who bought the character would get the previous owner's account. **This needs a change to the gateway README**, which today lists only the Member id, main id and name.
+  - The Indy character list and the gateway's character list may differ. Indy never reads the gateway's.
+  - Indy trusts the header only because nothing but the gateway's Caddy can reach it: the proxy compose override publishes no ports. Turning the setting on for a copy that is reachable directly would let anyone log in as anyone, so the deploy docs must say so.
+- **Moving the owner's data.** The hosted instance has its own EVE application, and refresh tokens only refresh with the application that issued them. So the owner's plans, lines, stations and build rules move with `export_account` / `import_account` (JSON), and characters are linked again on the hosted instance. Game ids (types, locations, item ids) carry over as is; a picked BPC that no longer exists gets the existing "not found in your library" handling. The dev database stays the dev copy.
+
+### Account scoping audit (2026-12-02)
+Every API route, the plan-input assembly, the tracker, the syncs and the commands were read. Most routes scope correctly: `_plan`, `_own_character` and `get_object_or_404(user=)` checks, `owner_q` for snapshots, and stations resolved with the account's own tokens. "Exactly one active plan" is already per account. No code assumes a single user or account id 1. Gaps found, each confirmed in the code:
+1. `planning/inputs.py:142-145` looks up the originals behind running copy jobs with `BlueprintItem.objects.filter(item_id__in=...)`, with no `owner_q`. Fix: add `owner_q(user, Feed.BLUEPRINTS)`.
+2. `esidata/sync.py` corp syncs:
+   - `sync_account` syncs every corp its characters are in, whether or not they hold roles there.
+   - `corp_source` picks the lowest character id across all accounts. So one account's "Refresh now" spends another account's Director token, and each corp is fetched once per account.
+   - Fix: sync corps once per run, separately from accounts. On demand, sync only the corps the account can read, preferring its own source character.
+3. `/sync/status` (`esidata/api.py:52-73`) shows every feed of a corp where the account can read any one feed. It also shows the source character's name and the stored error, which can be another account's character and token error. Fix: filter by readable feed, and show the source and error only when the source is one of the viewer's characters.
+4. Division names (`overview_api.divisions`, also used by `plans_api` moves) are returned for any readable corp, not only where `Feed.DIVISIONS` is readable. Fix: check the feed.
+5. The dashboard (`overview_api.py:332-346`) lists failed corp feeds, with their error text, for every corp the account's characters are in. Fix: show only readable feeds, with a generic "no character with the role" message.
+6. `tracker.py` auto-links any readable corp job (see Job matching above).
+7. `sharing.can_view` and `corp_plans` never re-check `share_corporation_id` after the plan is saved. If the owner leaves that corp, it keeps seeing the plan, with corp stock and jobs. Fix: require `plan_corporation(p) in owner_corporations(p.user)`.
+8. Corp stock reservation is per account, so it double-counts across accounts (see Corp stock reservation above).
+
+Also found:
+- `sync_esi --all` runs accounts one after another in one process. With many accounts a run can outlast its 10-minute interval, and the advisory lock then skips runs silently. Log a skipped run and time each run.
+- Session and CSRF cookies use Django's default names. The gateway's cookie is scoped to `.eve.the-fry-cooks.kitchen` and would reach Indy, so they would collide if the gateway uses the same names. Rename Indy's cookies (`indy_sessionid`, `indy_csrftoken`).
+- `PUBLIC_ORIGIN` is set but nothing reads it.
+- The ESI User-Agent contact (L14) matters more on a public, multi-account instance.
+
+### Build plan
+Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do not depend on the gateway.
+1. **Isolation fixes:** audit gaps 1, 3, 4, 5 and 7, with tests where two accounts share a corp (one Director, one Factory_Manager, one outside the corp), and a browser test with two reserved ids. Then job matching (gap 6) and the corp stock note, once the owner confirms them.
+2. **Corp sync once per corp** (gap 2): `sync_esi --all` collects the distinct readable corps, on-demand syncs touch only the account's readable corps, plus run timing and a logged skip.
+3. **Cleanup:** the unlink/transfer cleanup, the account deletion service (with token revocation if the endpoint exists), the `delete_account` command and the Setup "Delete account" button.
+4. **Idle accounts:** `last_seen_at`, the two settings (off by default), the pause in sync selection and the daily cron command.
+5. **Signup allowlist:** `SIGNUP_ALLOW`, checked in the SSO callback, with tests for empty, list and `*`.
+6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware, adoption with the owner-hash check, `GATEWAY_LOGOUT_URL` and the disabled `/auth/login`. Tested with the test client setting headers. Needs the owner hash added to the gateway's header list first.
+7. **Hosted deploy:**
+   - Indy's own Caddy serves the frontend over plain HTTP inside the network; TLS belongs to nginx-proxy-manager.
+   - A proxy compose override joins `eve-apps` and publishes no ports.
+   - The cookie names from the audit.
+   - The hosted EVE application with its `/callback`, `DOMAIN` set, and the User-Agent contact.
+   - Check the homelab's ports before deploying (nginx-proxy-manager owns 80/443, and aa-docker uses 8000). Ask the owner before connecting.
+8. **Move the owner's data:** `export_account` / `import_account`, then re-link the characters on the hosted instance.
+9. **Verify end to end** through the gateway's dev stack on `indy.eve.localhost` (gateway build step 5): signed out, no grant, first login adopting an account, a Member change mid-session, logout, and share links without a login.
 
 ## Open questions
+- Job matching and corp stock reservation for many accounts: proposed in "Hosted and self-hosted (2026-12-02)", waiting on the owner.
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).
