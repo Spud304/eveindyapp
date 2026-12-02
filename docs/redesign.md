@@ -559,7 +559,8 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 6. **Header mode:** `TRUSTED_IDENTITY_HEADER`, `gateway_member_id`, the middleware (with the public-path rule), adoption with the owner-hash check, `GATEWAY_LOGOUT_URL`, the disabled `/auth/login`, and 401/403 handling in the frontend. Tested with the test client setting headers.
 7. **Hosted deploy:**
    - Indy's own Caddy serves the frontend over plain HTTP inside the network; TLS belongs to nginx-proxy-manager.
-   - A proxy compose override joins `eve-apps` and publishes no ports.
+   - A proxy compose override joins the external Docker network `eve-apps` and publishes no ports. The gateway's Caddy (homelab compose project `evegateway`) expects Indy's Caddy there as `indy` on port 80.
+   - The gateway answers 404 for `indy.eve.the-fry-cooks.kitchen` until it adds `indy` to its `GATEWAY_APP_SLUGS`. Tell the gateway session once Indy's hosted deploy is running.
    - The hosted EVE application with its `/callback`, `DOMAIN` set, and the User-Agent contact.
    - Check the homelab's ports before deploying (nginx-proxy-manager owns 80/443, and aa-docker uses 8000). Ask the owner before connecting.
 8. **Move the owner's data:** `export_account` / `import_account`, then re-link the characters on the hosted instance.
