@@ -14,6 +14,8 @@ SECRET_KEY = env.str("SECRET_KEY", "dev-insecure-secret-key")
 DEBUG: bool = False
 ALLOWED_HOSTS: list[str] = env.list("ALLOWED_HOSTS", ["localhost", "127.0.0.1"])
 DOMAIN = env.str("DOMAIN", "localhost")
+# Origins a reverse proxy in front of the app serves it from, besides its own (comma-separated).
+EXTRA_CSRF_TRUSTED_ORIGINS: list[str] = env.list("EXTRA_CSRF_TRUSTED_ORIGINS", [])
 APP_VERSION = env.str("APP_VERSION", "dev")
 
 INSTALLED_APPS = [

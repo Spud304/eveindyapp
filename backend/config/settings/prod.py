@@ -2,7 +2,7 @@ from .base import *  # noqa: F403
 
 DEBUG = False
 ALLOWED_HOSTS = [DOMAIN, "web", "localhost", "127.0.0.1"]  # noqa: F405
-CSRF_TRUSTED_ORIGINS = [f"https://{DOMAIN}"]  # noqa: F405
+CSRF_TRUSTED_ORIGINS = [f"https://{DOMAIN}", *EXTRA_CSRF_TRUSTED_ORIGINS]  # noqa: F405
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
