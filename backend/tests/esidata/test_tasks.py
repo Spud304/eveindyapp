@@ -7,7 +7,7 @@ from apps.accounts.sso import SsoIdentity
 from apps.core.locks import advisory_lock
 from apps.esidata import sync, tasks
 from apps.esidata.management.commands.sync_esi import _lock_key
-from apps.esidata.models import Feed, FeedStatus
+from apps.esidata.models import CharacterRoles, Feed, FeedStatus
 
 pytestmark = pytest.mark.django_db
 
@@ -36,6 +36,9 @@ def calls(monkeypatch):
         sync,
         "sync_account",
         lambda user, client=None, feeds=None: seen.append((user.pk, feeds)) or [],
+    )
+    monkeypatch.setattr(
+        sync, "sync_all", lambda client=None, feeds=None: seen.append(("all", feeds)) or ([], [])
     )
     return seen
 
@@ -122,8 +125,8 @@ def test_sync_account_feed_subset_keeps_roles(user, monkeypatch):
         seen["char"] = tuple(feeds)
         return []
 
-    def fake_corp(corp_id, client=None, feeds=None):
-        seen["corp"] = feeds
+    def fake_corp(corp_id, client=None, feeds=None, user=None):
+        seen["corp"] = (corp_id, feeds, user)
         return []
 
     monkeypatch.setattr(sync, "sync_character", fake_char)
@@ -131,12 +134,15 @@ def test_sync_account_feed_subset_keeps_roles(user, monkeypatch):
     monkeypatch.setattr(sync, "refresh_affiliations", lambda chars, client: None)
     sync.sync_account(user, client=object(), feeds={Feed.JOBS})
     assert seen["char"] == (Feed.ROLES, Feed.JOBS)  # roles decide corp feed sources
-    assert seen["corp"] == {Feed.JOBS}
+    assert "corp" not in seen  # no role in the corp: its feeds are not this account's to sync
+    CharacterRoles.objects.create(character_id=MAIN, corporation_id=CORP, roles=["Director"])
+    sync.sync_account(user, client=object(), feeds={Feed.JOBS})
+    assert seen["corp"] == (CORP, {Feed.JOBS}, user)  # with the account's own characters only
 
 
 def test_sync_esi_feeds_option(user, calls):
     call_command("sync_esi", "--all", "--feeds", "jobs")
-    assert calls == [(user.pk, {Feed.JOBS})]
+    assert calls == [("all", {Feed.JOBS})]
 
 
 def test_sync_esi_rejects_unknown_feed():
@@ -156,7 +162,7 @@ def test_sync_esi_skips_when_the_same_mode_is_running(user, calls, capsys):
         call_command("sync_esi", "--all", "--feeds", "jobs")
         assert calls == [] and "in progress" in capsys.readouterr().out
         call_command("sync_esi", "--all")  # a different mode still runs
-        assert calls == [(user.pk, None)]
+        assert calls == [("all", None)]
     finally:
         other.close()
 

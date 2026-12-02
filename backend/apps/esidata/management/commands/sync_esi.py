@@ -1,3 +1,5 @@
+import logging
+import time
 import zlib
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
@@ -7,6 +9,8 @@ from apps.core.locks import advisory_lock
 from apps.esidata import sync
 from apps.esidata.models import Feed
 from apps.planning.tracker import match_after_sync
+
+log = logging.getLogger(__name__)
 
 
 def _lock_key(mode: str) -> int:
@@ -39,9 +43,15 @@ class Command(BaseCommand):
         mode = "public" if options["public"] else f"accounts:{','.join(sorted(feeds or ['all']))}"
         with advisory_lock(_lock_key(mode)) as acquired:
             if not acquired:
+                # With many accounts a run can outlast its cron interval; say so where it shows.
+                log.warning("sync_esi %s: the previous run is still going; skipped", mode)
                 self.stdout.write(f"another sync_esi {mode} run is in progress; skipping")
                 return
+            started = time.monotonic()
             self._run(options, feeds)
+            took = time.monotonic() - started
+            log.info("sync_esi %s took %.1f s", mode, took)
+            self.stdout.write(f"done in {took:.1f} s")
 
     def _run(self, options, feeds) -> None:
         if options["public"]:
@@ -53,19 +63,19 @@ class Command(BaseCommand):
                 raise CommandError("unknown character")
             self._report(sync.sync_character(ch, feeds=feeds or sync.CHARACTER_FEEDS))
             return
-        users = (
-            User.objects.filter(pk=options["account"])
-            if options["account"]
-            else User.objects.filter(characters__esi_token__isnull=False).distinct()
-        )
-        if options["account"] and not users:
-            raise CommandError("no matching account")
-        for user in users:
-            self.stdout.write(f"account {user.pk} ({user})")
+        if options["account"]:
+            user = User.objects.filter(pk=options["account"]).first()
+            if user is None:
+                raise CommandError("no matching account")
             self._report(sync.sync_account(user, feeds=feeds))
-            if feeds is None or Feed.JOBS in feeds:
+            users = [user]
+        else:
+            users, statuses = sync.sync_all(feeds=feeds)
+            self._report(statuses)
+        if feeds is None or Feed.JOBS in feeds:
+            for user in users:
                 linked = match_after_sync(user)
-                self.stdout.write(f"  linked {linked} new jobs to the active plan")
+                self.stdout.write(f"account {user.pk} ({user}): linked {linked} new jobs")
 
     def _report(self, statuses) -> None:
         for s in statuses:

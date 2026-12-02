@@ -2,7 +2,8 @@
 
 Each feed is independent: a failure (missing scope, rejected token, ESI error) is recorded in
 `FeedStatus` and the other feeds still run. Corp feeds use the first linked character in that
-corp whose roles allow the route and whose token has the scope (see `CORP_FEEDS`).
+corp whose roles allow the route and whose token has the scope (see `CORP_FEEDS`). Scheduled
+runs (`sync_all`) fetch each corp once; an account's own sync uses only its own characters.
 """
 
 import logging
@@ -322,15 +323,19 @@ def sync_character(
 # --- corporation feeds ---------------------------------------------------------------------
 
 
-def corp_source(corporation_id: int, feed: CorpFeed) -> EveCharacter:
+def corp_source(corporation_id: int, feed: CorpFeed, user: User | None = None) -> EveCharacter:
     """A linked character in the corp whose last roles fetch allows `feed` and whose token has
-    its scope. Roles must be from the same corp (a character that changed corp is skipped)."""
+    its scope. Roles must be from the same corp (a character that changed corp is skipped).
+    `user`: only that account's characters, so an account's own sync never spends another
+    account's token."""
     candidates = EveCharacter.objects.filter(
         corporation_id=corporation_id,
         user__isnull=False,
         esi_token__isnull=False,
         esi_token__refresh_failed_at__isnull=True,
     ).select_related("roles", "esi_token")
+    if user is not None:
+        candidates = candidates.filter(user=user)
     for ch in candidates.order_by("character_id"):
         r = getattr(ch, "roles", None)
         if r is None or r.corporation_id != corporation_id or not r.has(*feed.roles):
@@ -345,8 +350,11 @@ def corp_source(corporation_id: int, feed: CorpFeed) -> EveCharacter:
 
 
 def sync_corporation(
-    corporation_id: int, client: EsiClient | None = None, feeds=None
+    corporation_id: int, client: EsiClient | None = None, feeds=None, user: User | None = None
 ) -> list[FeedStatus]:
+    """Every corp feed (or `feeds`) of one corp. With `user`, only feeds one of that account's
+    characters can fetch, with its own token; the others are left as they are, because a
+    feed's status is shared by every account that reads the corp."""
     client = client or get_client()
     kind = OwnerKind.CORPORATION
     _ensure_corporation(corporation_id, client)
@@ -355,8 +363,10 @@ def sync_corporation(
         if feeds is not None and cf.feed not in feeds:
             continue
         try:
-            source = corp_source(corporation_id, cf)
+            source = corp_source(corporation_id, cf, user=user)
         except FeedUnavailable as exc:
+            if user is not None:
+                continue
             message = exc
 
             def unavailable(message=message) -> int:
@@ -447,27 +457,50 @@ def refresh_affiliations(characters: list[EveCharacter], client: EsiClient) -> N
     )
 
 
-def sync_account(user: User, client: EsiClient | None = None, feeds=None) -> list[FeedStatus]:
-    """Every linked character of the account, then every corp they are in. `feeds` limits
-    the run (e.g. jobs only); roles are always read first when corp feeds run, because the
-    corp feed source depends on them."""
-    client = client or get_client()
-    characters = list(user.characters.filter(esi_token__isnull=False))
+def _character_feeds(feeds) -> tuple[Feed, ...]:
+    # Roles are always read when corp feeds run: the corp feed source depends on them.
+    if feeds is None:
+        return CHARACTER_FEEDS
+    return tuple(f for f in CHARACTER_FEEDS if f in feeds or f == Feed.ROLES)
+
+
+def _sync_characters(characters: list[EveCharacter], client: EsiClient, feeds) -> list:
     try:
         refresh_affiliations(characters, client)
     except EsiError as exc:
         log.warning("affiliation refresh failed: %s", exc)
-    char_feeds = (
-        CHARACTER_FEEDS
-        if feeds is None
-        else tuple(f for f in CHARACTER_FEEDS if f in feeds or f == Feed.ROLES)
-    )
     results = []
     for ch in characters:
-        results.extend(sync_character(ch, feeds=char_feeds, client=client))
+        results.extend(sync_character(ch, feeds=_character_feeds(feeds), client=client))
+    return results
+
+
+def sync_account(user: User, client: EsiClient | None = None, feeds=None) -> list[FeedStatus]:
+    """One account ("Refresh now", first sync after linking): its linked characters, then
+    the corp feeds it can read, fetched with its own characters' tokens only. `feeds` limits
+    the run (e.g. jobs only)."""
+    from .access import readable_corp_feeds
+
+    client = client or get_client()
+    characters = list(user.characters.filter(esi_token__isnull=False))
+    results = _sync_characters(characters, client, feeds)
+    for corp_id, readable in sorted(readable_corp_feeds(user).items()):
+        wanted = readable if feeds is None else readable & set(feeds)
+        if wanted:
+            results.extend(sync_corporation(corp_id, client=client, feeds=wanted, user=user))
+    return results
+
+
+def sync_all(client: EsiClient | None = None, feeds=None) -> tuple[list[User], list[FeedStatus]]:
+    """Every account's linked characters, then each of their corps once, fetched with any
+    linked character that has the role (cron). Returns the accounts synced and the statuses."""
+    client = client or get_client()
+    users = list(User.objects.filter(characters__esi_token__isnull=False).distinct())
+    characters = list(EveCharacter.objects.filter(user__in=users, esi_token__isnull=False))
+    results = _sync_characters(characters, client, feeds)
     for corp_id in sorted({c.corporation_id for c in characters if c.corporation_id}):
         results.extend(sync_corporation(corp_id, client=client, feeds=feeds))
-    return results
+    return users, results
 
 
 def sync_public(client: EsiClient | None = None) -> dict[str, int]:

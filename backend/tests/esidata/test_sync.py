@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.db import connection, transaction
 
 from apps.accounts import services, tokens
-from apps.accounts.models import EveCharacter
+from apps.accounts.models import EsiToken, EveCharacter
 from apps.accounts.sso import SsoIdentity
 from apps.esi.client import EsiClient
 from apps.esidata import access, sync
@@ -456,6 +456,67 @@ def test_sync_account_runs_characters_then_corps():
     kinds = [s.owner_kind for s in statuses]
     assert kinds.index(OwnerKind.CORPORATION) > kinds.index(OwnerKind.CHARACTER)
     assert all(s.ok for s in statuses), [(s.feed, s.error) for s in statuses if not s.ok]
+
+
+MATE = 90000077
+
+
+def two_accounts(mate_roles):
+    """MAIN (Director) and a corpmate on another account with `mate_roles`."""
+    main = linked()
+    mate = linked(MATE, "Mate")
+    routes = {
+        **character_routes(),
+        **character_routes(MATE),
+        **corp_routes(),
+        f"/characters/{MATE}/roles/": {"roles": mate_roles},
+        "/characters/affiliation/": [
+            {"character_id": MAIN, "corporation_id": CORP},
+            {"character_id": MATE, "corporation_id": CORP},
+        ],
+    }
+    return main, mate, routes
+
+
+def corp_calls(fake, feed_path):
+    return [
+        auth for path, auth in fake.calls if path.startswith(f"/corporations/{CORP}/{feed_path}")
+    ]
+
+
+def test_scheduled_run_fetches_each_corp_once():
+    main, mate, routes = two_accounts(["Director"])
+    c, fake = client(routes)
+    users, statuses = sync.sync_all(client=c)
+    assert {u.pk for u in users} == {main.user_id, mate.user_id}
+    assert len(corp_calls(fake, "divisions")) == 1  # not once per account
+    corp = [s for s in statuses if s.owner_kind == OwnerKind.CORPORATION]
+    assert sorted(s.feed for s in corp) == sorted(cf.feed for cf in sync.CORP_FEEDS)
+
+
+def test_refresh_now_uses_only_the_accounts_own_tokens():
+    main, mate, routes = two_accounts(["Factory_Manager"])
+    c, fake = client(routes)
+    sync.sync_all(client=c)  # MAIN's Director token fetched every corp feed
+    before = {s.feed: s.attempted_at for s in FeedStatus.objects.filter(owner_id=CORP)}
+    c, fake = client(routes)
+    statuses = sync.sync_account(mate.user, client=c)
+    corp = {s.feed: s for s in statuses if s.owner_kind == OwnerKind.CORPORATION}
+    assert set(corp) == {Feed.JOBS}  # the only corp feed the mate can read
+    assert corp[Feed.JOBS].source_character_id == MATE
+    assert corp_calls(fake, "industry") == [f"Bearer tok-{MATE}"]
+    assert not corp_calls(fake, "assets") and not corp_calls(fake, "blueprints")
+    after = {s.feed: s.attempted_at for s in FeedStatus.objects.filter(owner_id=CORP)}
+    assert after[Feed.ASSETS] == before[Feed.ASSETS]  # left alone, not recorded as failing
+
+
+def test_refresh_now_skips_a_corp_feed_its_own_token_lacks_the_scope_for():
+    main, mate, routes = two_accounts(["Director"])
+    sync.sync_all(client=client(routes)[0])
+    EsiToken.objects.filter(character_id=MATE).update(scopes=[sync.SCOPE["roles"]])
+    statuses = sync.sync_account(mate.user, client=client(routes)[0])
+    assert not [s for s in statuses if s.owner_kind == OwnerKind.CORPORATION]
+    assert FeedStatus.objects.get(owner_id=CORP, feed=Feed.ASSETS).ok  # MAIN's sync stands
 
 
 # --- public data and access ------------------------------------------------------------------

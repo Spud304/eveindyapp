@@ -586,6 +586,15 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - `test_delete_plan_asks_first`: also fails on master without these changes.
   - `test_create_plan_add_line_and_see_the_shopping_list` and `test_minerals_as_compressed_ore`: passed when run again on their own.
 
+**Step 2 (corp sync once per corp), done 2026-12-02:**
+- `sync.sync_all` (cron `sync_esi --all`) syncs every account's characters, then each of their corps once, with any linked character that has the role. Job matching then runs per account. Before, each account synced its corps itself, so a corp was fetched once per account in it.
+- `sync.sync_account` ("Refresh now", first sync after linking) syncs only the corp feeds the account can read, and only with its own characters' tokens (`corp_source(..., user=)`).
+  - A feed none of its own characters can fetch (a missing scope) is skipped, not recorded as failed. A corp feed's status is shared by every account reading the corp.
+  - Before, the lowest character id across all accounts was used, so one account's refresh could spend another account's Director token.
+- `sync_esi` logs each run's duration, and logs a warning when a run is skipped because the previous one of the same mode still holds the lock.
+- Tests in `tests/esidata/test_sync.py`: one corp fetch with two accounts in it; a Factory_Manager account's refresh uses its own token for corp jobs and leaves the Director-only feeds alone; a feed whose scope the account's own token lacks is skipped.
+- Live on the dev data: `sync_esi --all --feeds jobs` and `--account 1 --feeds jobs` each fetched the corp's jobs once through Starch Man (107 rows, about 7 s).
+
 ## Open questions
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).
