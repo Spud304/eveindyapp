@@ -489,15 +489,15 @@ What changed from the review (`docs/reviews/2026-11-03-panel-review/`; item ids 
 - Waiting on the owner: X7 (the item_id check below) and L14 (User-Agent contact). L19 (signup limits) was decided 2026-12-02: "Hosted and self-hosted (2026-12-02)".
 
 ## Hosted and self-hosted (2026-12-02)
-Planned, not built. Replaces D3. Decided by the owner on 2026-12-02 unless a line says "proposed". The gateway side is in `G:\evegateway` (README "Indy App integration", ADR 0001: Apps stay runnable without the gateway).
+Planned, not built. Replaces D3. Decided by the owner on 2026-12-02. The gateway side is in `G:\evegateway` (README "Indy App integration", ADR 0001: Apps stay runnable without the gateway).
 
 ### Decisions
 - **Two ways to run it.** The hosted instance at `indy.eve.the-fry-cooks.kitchen` runs behind EVE Gateway with many accounts. Self-hosted copies run without the gateway, as today. It is one codebase: settings switch the differences, and every new setting defaults to today's behaviour.
 - **Accounts are the isolation boundary.** Plans, stations, build rules, job links and shares belong to one account. Character snapshots are readable only by the account that owns the character. Hardening for many accounts on one instance is now a goal.
 - **Corp data stays role-based, one copy per corp.** An account reads a corp feed only if one of its characters, with a working token, holds that feed's ESI role in the corp (`esidata/access.py`, unchanged). Each corp is synced once per run, not once per account.
 - **Outside the corp:** someone with access who is not in your corp has their own account and plans. They see yours only through a view-only share; today that is the link share, which uses aliases. Planning with another account's characters or slots, per-person shares and editors are not planned.
-- **Job matching (proposed, owner to confirm):** jobs are auto-linked to the active plan only if one of the account's own characters installed them. Other readable corp jobs can be linked by hand on the Progress tab. Today two accounts in one corp both count every matching corp job.
-- **Corp stock reservation (proposed, owner to confirm):** reservation stays per account. Corp stock, BPOs and BPC runs that another account on the instance also plans from carry a note saying so. Corp-wide reservation would need its own design.
+- **Job matching (confirmed by the owner 2026-12-02):** jobs are auto-linked to the active plan only if one of the account's own characters installed them. Other readable corp jobs can be linked by hand on the Progress tab. Today two accounts in one corp both count every matching corp job.
+- **Corp stock reservation (confirmed by the owner 2026-12-02):** reservation stays per account. Corp stock, BPOs and BPC runs that another account on the instance also plans from carry a note saying so. Corp-wide reservation would need its own design.
 - **Idle accounts.** The gateway never tells Indy that a Member was removed, so Indy decides from activity. `User.last_seen_at` is set by any authenticated request (written at most once an hour).
   - After `IDLE_PAUSE_DAYS` without a visit, the account's characters and the corps only it reads stop syncing. A visit resumes syncing.
   - After `IDLE_DELETE_DAYS`, the account is deleted (below).
@@ -549,7 +549,7 @@ Also found:
 
 ### Build plan
 Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do not depend on the gateway.
-1. **Isolation fixes:** audit gaps 1, 3, 4, 5 and 7, with tests where two accounts share a corp (one Director, one Factory_Manager, one outside the corp), and a browser test with two reserved ids. Then job matching (gap 6) and the corp stock note, once the owner confirms them.
+1. **Isolation fixes:** audit gaps 1, 3, 4, 5 and 7, with tests where two accounts share a corp (one Director, one Factory_Manager, one outside the corp), and a browser test with two reserved ids. Then job matching (gap 6) and the corp stock note.
 2. **Corp sync once per corp** (gap 2): `sync_esi --all` collects the distinct readable corps, on-demand syncs touch only the account's readable corps, plus run timing and a logged skip.
 3. **Cleanup:** the unlink/transfer cleanup, the account deletion service (with token revocation if the endpoint exists), the `delete_account` command and the Setup "Delete account" button.
 4. **Idle accounts:** `last_seen_at`, the two settings (off by default), the pause in sync selection and the daily cron command.
@@ -565,6 +565,5 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 9. **Verify end to end** through the gateway's dev stack on `indy.eve.localhost` (gateway build step 5): signed out, no grant, first login adopting an account, a Member change mid-session, logout, and share links without a login.
 
 ## Open questions
-- Job matching and corp stock reservation for many accounts: proposed in "Hosted and self-hosted (2026-12-02)", waiting on the owner.
 - Exact list of tier/category build switches.
 - In game: does an item keep its `item_id` when moved whole from a personal to a corp hangar (decides whether the same item can be counted in both snapshots, review DATA-2).
