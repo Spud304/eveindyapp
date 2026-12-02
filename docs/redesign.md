@@ -657,7 +657,7 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
 - Seen, harmless: Vite's live-reload socket does not connect through the gateway's Caddy (dev only).
 - Afterwards Indy's Django was put back in normal mode; shell and setup browser tests passed (8).
 
-**Step 7 (hosted deploy), in progress 2026-12-02** (homelab use approved by the owner for this step):
+**Step 7 (hosted deploy), done 2026-12-02** (homelab use approved by the owner for this step):
 - `deploy/docker-compose.proxy.yml`: no host ports on Caddy or web, and Caddy on the external `eve-apps` network as `indy`. `ACME_EMAIL` is no longer required (Caddy registers without an email; behind a proxy it requests no certificate).
 - Homelab: compose project `eveindy` in `~/Documents/eveprojects/eveindyapp`. That was a stale clone from before the redesign, fast-forwarded to master. It runs `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build`.
 - `deploy/.env` there (mode 600):
@@ -665,11 +665,14 @@ Each step lands with tests. Steps 1-5 matter for self-hosted copies too and do n
   - `DOMAIN=indy.eve.the-fry-cooks.kitchen`, `SITE_ADDRESS=:80`, `EVE_CALLBACK_URL=https://indy.eve.the-fry-cooks.kitchen/callback`, `TRUSTED_IDENTITY_HEADER=true`, `GATEWAY_URL=https://eve.the-fry-cooks.kitchen`, `IDLE_PAUSE_DAYS=30`, `IDLE_DELETE_DAYS=180`.
   - Empty, for the owner: `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET`, `ESI_CONTACT_EMAIL` (L14).
 - Checked: every container healthy; from `evegateway-caddy`, `http://indy/api/health` ok and the SPA served; SDE imported (53,959 types, 5,136 blueprints); `sync_esi --public` (16k prices, 33k cost indices).
-- Left:
-  - The owner fills in the EVE application's id and secret, and the contact, then runs `docker compose ... up -d` again.
-  - The gateway adds `indy` to `GATEWAY_APP_SLUGS` and deploys its commit 1d2f951 (the sign-out page).
-  - Then check the gateway-to-Indy path with a real sign-in.
-  - No backups for the hosted database or its `deploy/.env` yet.
+- The owner filled in the EVE application's id and secret and the ESI contact. The gateway enabled `indy` (`GATEWAY_APP_SLUGS=capnav,indy`) and runs its sign-out page (1d2f951).
+- Checked from outside:
+  - A signed-out page load redirects to the gateway sign-in with `next`.
+  - A gated fetch gets the gateway's plain-text 401.
+  - `/api/health` ok (SDE 3766037).
+  - Forged `X-Gateway-*` headers sent from outside, on a gated path and on `/api/me`, do not sign anyone in: the gateway's Caddy strips them.
+- Checked with the owner's real sign-in: account 1 created for gateway Member 1 (main Spud Bathana). Starch Man linked through the prod EVE application with all 11 scopes. The first sync ran 9 feeds (character and corp), none failed.
+- Left: no backups yet for the hosted database or its `deploy/.env`, which holds the only copy of the hosted `TOKEN_ENCRYPTION_KEY`.
 
 ## Open questions
 - Exact list of tier/category build switches.
