@@ -63,13 +63,19 @@ host at `http://127.0.0.1:8000/admin/` (through an SSH tunnel on a server).
 
 1. Point a domain at the server and register an EVE application with the callback
    `https://<domain>/callback`.
-2. `cp deploy/.env.example deploy/.env` and fill it in (`ACME_EMAIL` is required).
+2. `cp deploy/.env.example deploy/.env` and fill it in.
 3. `docker compose -f deploy/docker-compose.yml up -d --build`
 4. Import the static data once (afterwards the scheduler checks for new builds daily):
    `docker compose -f deploy/docker-compose.yml exec web python manage.py import_sde --check-latest`
 
 With another reverse proxy already on 80/443, set `SITE_ADDRESS=:80` and let that proxy forward to
 Caddy.
+
+Behind EVE Gateway (the hosted instance): add `deploy/docker-compose.proxy.yml`, which publishes no
+host ports and puts Caddy on the external `eve-apps` network as `indy`, and set
+`TRUSTED_IDENTITY_HEADER=true` and `GATEWAY_URL` in `deploy/.env`:
+`docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build`.
+Header mode trusts the gateway's headers, so the app must not be reachable any other way.
 
 ## ESI scopes
 

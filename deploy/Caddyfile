@@ -1,5 +1,4 @@
 {
-	email {$ACME_EMAIL}
 	servers {
 		# Behind another reverse proxy (SITE_ADDRESS=:80) the X-Forwarded-* headers it sets must be
 		# kept, or Django sees http and rejects the CSRF origin. Docker networks are private ranges.

@@ -28,8 +28,6 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      # Let's Encrypt account email (expiry notices). Caddy will not start without one.
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
       SITE_ADDRESS: ${SITE_ADDRESS:-${DOMAIN}}
     volumes:
       - caddy_data:/data
