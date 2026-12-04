@@ -78,9 +78,11 @@ def _record(
     kind: str,
     owner_id: int,
     feed: Feed,
-    fetch: Callable[[], int],
+    fetch: Callable[[], int | tuple[int, datetime | None]],
     source: EveCharacter | None = None,
 ) -> FeedStatus:
+    """Run one feed's fetch and record the outcome. A fetch returns its row count, or (row
+    count, ESI's snapshot time) for the paged feeds whose age matters (assets, blueprints)."""
     now = timezone.now()
     status, _ = FeedStatus.objects.get_or_create(
         owner_kind=kind, owner_id=owner_id, feed=feed, defaults={"attempted_at": now}
@@ -88,7 +90,7 @@ def _record(
     status.attempted_at = now
     status.source_character = source
     try:
-        status.rows = fetch()
+        fetched = fetch()
     # IntegrityError: the snapshot repeats an item id (the unique constraint on assets and
     # blueprints); the old rows stay and the feed shows as failing.
     except (EsiError, tokens.TokenUnavailable, FeedUnavailable, IntegrityError) as exc:
@@ -96,6 +98,9 @@ def _record(
         status.error = str(exc)[:300]
         log.warning("%s %s %s failed: %s", kind, owner_id, feed, exc)
     else:
+        status.rows, status.data_as_of = (
+            fetched if isinstance(fetched, tuple) else (fetched, status.data_as_of)
+        )
         status.ok = True
         status.error = ""
         status.fetched_at = now
@@ -288,17 +293,23 @@ def sync_character(
         )
         return len(body.get("roles", []))
 
-    def assets() -> int:
-        rows = client.paged(
-            f"/characters/{cid}/assets/", token=token(SCOPE["assets"]), character_id=cid
+    def assets() -> tuple[int, datetime | None]:
+        rows, as_of = client.paged(
+            f"/characters/{cid}/assets/",
+            token=token(SCOPE["assets"]),
+            character_id=cid,
+            with_modified=True,
         )
-        return _write_assets(kind, cid, rows)
+        return _write_assets(kind, cid, rows), as_of
 
-    def blueprints() -> int:
-        rows = client.paged(
-            f"/characters/{cid}/blueprints/", token=token(SCOPE["blueprints"]), character_id=cid
+    def blueprints() -> tuple[int, datetime | None]:
+        rows, as_of = client.paged(
+            f"/characters/{cid}/blueprints/",
+            token=token(SCOPE["blueprints"]),
+            character_id=cid,
+            with_modified=True,
         )
-        return _write_blueprints(kind, cid, rows)
+        return _write_blueprints(kind, cid, rows), as_of
 
     def jobs() -> int:
         rows = client.request(
@@ -395,15 +406,22 @@ def sync_corporation(
 
 
 def _corp_fetcher(cf: CorpFeed, corp_id: int, source: EveCharacter, client: EsiClient):
-    def call() -> int:
+    def call() -> int | tuple[int, datetime | None]:
         tok = tokens.access_token(source, cf.scope)
         cid = source.character_id
         if cf.feed == Feed.ASSETS:
-            rows = client.paged(f"/corporations/{corp_id}/assets/", token=tok, character_id=cid)
-            return _write_assets(OwnerKind.CORPORATION, corp_id, rows)
+            rows, as_of = client.paged(
+                f"/corporations/{corp_id}/assets/", token=tok, character_id=cid, with_modified=True
+            )
+            return _write_assets(OwnerKind.CORPORATION, corp_id, rows), as_of
         if cf.feed == Feed.BLUEPRINTS:
-            rows = client.paged(f"/corporations/{corp_id}/blueprints/", token=tok, character_id=cid)
-            return _write_blueprints(OwnerKind.CORPORATION, corp_id, rows)
+            rows, as_of = client.paged(
+                f"/corporations/{corp_id}/blueprints/",
+                token=tok,
+                character_id=cid,
+                with_modified=True,
+            )
+            return _write_blueprints(OwnerKind.CORPORATION, corp_id, rows), as_of
         if cf.feed == Feed.JOBS:
             rows = client.paged(
                 f"/corporations/{corp_id}/industry/jobs/",

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 from django.core.cache import cache
@@ -60,6 +62,20 @@ def test_paged_reads_every_page():
 
     client = EsiClient(base_url="https://esi.test", transport=httpx.MockTransport(pages))
     assert client.paged("/corporations/1/assets/", token="t", character_id=1) == [1, 2, 3]
+
+
+def test_paged_can_return_the_snapshot_time():
+    def pages(request):
+        page = int(request.url.params.get("page", 1))
+        headers = {"X-Pages": "2", "Last-Modified": "Fri, 04 Dec 2026 05:32:06 GMT"}
+        return httpx.Response(200, json=[page], headers=headers)
+
+    client = EsiClient(base_url="https://esi.test", transport=httpx.MockTransport(pages))
+    rows, as_of = client.paged(
+        "/corporations/1/assets/", token="t", character_id=1, with_modified=True
+    )
+    assert rows == [1, 2]
+    assert as_of == datetime(2026, 12, 4, 5, 32, 6, tzinfo=UTC)
 
 
 def test_not_modified_returns_cached_body_and_pages():

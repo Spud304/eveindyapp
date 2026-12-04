@@ -4,6 +4,8 @@ import hashlib
 import json
 import logging
 import time
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -38,6 +40,15 @@ def _cache_key(
     # another character's cache entry.
     raw = json.dumps([method, path, params or {}, body, character_id], sort_keys=True, default=str)
     return "esi:etag:" + hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _http_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _wait_seconds(resp: httpx.Response) -> int:
@@ -175,8 +186,10 @@ class EsiClient:
         token: str | None = None,
         character_id: int | None = None,
         params: dict | None = None,
-    ) -> list:
+        with_modified: bool = False,
+    ) -> Any:
         """All pages of an `X-Pages` route (assets, blueprints, market orders), concatenated.
+        With `with_modified`, returns (rows, the snapshot's Last-Modified or None).
 
         Every page must come from the same snapshot (the same `Last-Modified`): if ESI's cache
         turns over between pages, items that moved page would be read twice or not at all.
@@ -201,7 +214,7 @@ class EsiClient:
                     break
                 out.extend(body)
             else:
-                return out
+                return (out, _http_date(modified)) if with_modified else out
         raise EsiError(f"ESI {path} changed between pages twice; not used")
 
     def character_public(self, character_id: int) -> dict:

@@ -30,6 +30,40 @@ PLAN_FEEDS = (Feed.SKILLS, Feed.ASSETS, Feed.BLUEPRINTS, Feed.JOBS)
 CHARACTER_ONLY = {Feed.SKILLS, Feed.ROLES}
 
 
+# Where a delivered job's output shows up: its owner's assets, or blueprints for copies and
+# invented copies (ESI activity ids).
+OUTPUT_FEED = {1: Feed.ASSETS, 9: Feed.ASSETS, 5: Feed.BLUEPRINTS, 8: Feed.BLUEPRINTS}
+
+
+def snapshot_time(status: FeedStatus) -> datetime | None:
+    """When the stored snapshot was taken: ESI's Last-Modified, else (rows from before it was
+    recorded) the fetch time, which is no earlier."""
+    return status.data_as_of or status.fetched_at
+
+
+def awaiting_snapshot(jobs) -> dict[int, datetime]:
+    """job id -> snapshot time, for delivered jobs whose output came after their owner's last
+    asset (or blueprint) snapshot was taken, so it is in neither the job's open state nor the
+    stored stock. Owners never synced are left out: their output will not arrive anyway."""
+    delivered = [j for j in jobs if j.status == "delivered" and j.activity_id in OUTPUT_FEED]
+    if not delivered:
+        return {}
+    times = {
+        (s.owner_kind, s.owner_id, s.feed): snapshot_time(s)
+        for s in FeedStatus.objects.filter(
+            owner_id__in={j.owner_id for j in delivered},
+            feed__in=set(OUTPUT_FEED.values()),
+        )
+    }
+    out = {}
+    for j in delivered:
+        taken = times.get((j.owner_kind, j.owner_id, OUTPUT_FEED[j.activity_id]))
+        done = j.completed_date or j.end_date
+        if taken is not None and done > taken:
+            out[j.job_id] = taken
+    return out
+
+
 @dataclass(frozen=True)
 class FeedHealth:
     owner_kind: str

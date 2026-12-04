@@ -14,8 +14,11 @@ matches.
 Progress fed to the engine, per linked job (cancelled and reverted jobs count for nothing):
 - manufacturing / reaction not yet delivered: its output units count toward the plan;
 - delivered: only when the product is a plan line. Other delivered output is in a hangar and
-  arrives through the next asset sync, so counting it here would count it twice;
-- invention not yet delivered: its attempts count; delivered copies arrive as owned blueprints;
+  arrives through the next asset sync, so counting it here would count it twice. Until then
+  (delivered after ESI took the owner's stored asset snapshot, which ESI caches for an hour)
+  it is still counted, or the plan would build it again (`freshness.awaiting_snapshot`);
+- invention not yet delivered: its attempts count; delivered copies arrive as owned blueprints
+  (and count as attempts until the blueprint snapshot is newer than the delivery);
 - copying: not fed here. The copies an open copy job is making reach the engine as owned
   blueprints usable when the job ends (`inputs.incoming_copies`), for the plan the job is
   linked to, or for every plan when it is linked to none; delivered copies arrive through the
@@ -24,11 +27,13 @@ Progress fed to the engine, per linked job (cancelled and reverted jobs count fo
 
 import logging
 from collections import defaultdict
+from datetime import datetime
 
 from django.db import transaction
 
 from apps.accounts.models import User
 from apps.esidata.access import owner_q
+from apps.esidata.freshness import awaiting_snapshot
 from apps.esidata.models import Feed, IndustryJob
 from engine import PlanError, plan
 from engine.types import Activity, GameData, PlanResult
@@ -107,7 +112,10 @@ def progress_inputs(p: Plan, game: GameData) -> tuple[dict[int, int], dict[int, 
     line_types = {ln.type_id for ln in p.lines.all()}
     started: dict[int, int] = defaultdict(int)
     attempts: dict[int, int] = defaultdict(int)
-    for job in IndustryJob.objects.filter(links__plan=p).exclude(status__in=DEAD):
+    jobs = list(IndustryJob.objects.filter(links__plan=p).exclude(status__in=DEAD))
+    in_transit = awaiting_snapshot(jobs)
+    for job in jobs:
+        counting = job.status in NOT_DELIVERED or job.job_id in in_transit
         activity = JOB_ACTIVITY.get(job.activity_id)
         bp = game.blueprints.get(job.blueprint_type_id)
         if activity in (Activity.MANUFACTURING, Activity.REACTION) and bp is not None:
@@ -115,11 +123,16 @@ def progress_inputs(p: Plan, game: GameData) -> tuple[dict[int, int], dict[int, 
             if recipe is None or recipe.product_type_id is None:
                 continue
             product = job.product_type_id or recipe.product_type_id
-            if job.status in NOT_DELIVERED or product in line_types:
+            if counting or product in line_types:
                 started[product] += job.runs * (recipe.product_quantity or 1)
-        elif activity == Activity.INVENTION and job.status in NOT_DELIVERED and job.product_type_id:
+        elif activity == Activity.INVENTION and counting and job.product_type_id:
             attempts[job.product_type_id] += job.runs
     return dict(started), dict(attempts)
+
+
+def awaiting_links(p: Plan) -> dict[int, datetime]:
+    """Linked jobs delivered after their owner's stored ESI snapshot: job id -> snapshot time."""
+    return awaiting_snapshot(list(IndustryJob.objects.filter(links__plan=p, status="delivered")))
 
 
 def unreadable_links(p: Plan) -> list[IndustryJob]:

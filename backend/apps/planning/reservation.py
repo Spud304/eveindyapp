@@ -90,6 +90,16 @@ def _run(
             "Unlink them on the Progress tab if they are gone.",
         )
         result = dataclasses.replace(result, warnings=(*result.warnings, warning))
+    if waiting := tracker.awaiting_links(p):
+        taken = min(waiting.values())
+        warning = PlanWarning(
+            ReasonCode.SOURCE_MISSING,
+            f"{len(waiting)} linked job(s) were delivered after ESI's asset data was taken "
+            f"({taken:%Y-%m-%d %H:%M} UTC). Their output is counted as started until ESI "
+            "publishes newer data (ESI caches assets and blueprints for an hour; the app syncs "
+            "hourly). Stock shown in the app leaves that output out until then.",
+        )
+        result = dataclasses.replace(result, warnings=(*result.warnings, warning))
     return PlanRun(p, inp, result, rules=rules, stock=stock)
 
 

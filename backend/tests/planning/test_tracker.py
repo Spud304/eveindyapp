@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.accounts import services
 from apps.accounts.sso import SsoIdentity
-from apps.esidata.models import CharacterRoles, IndustryJob
+from apps.esidata.models import CharacterRoles, Feed, FeedStatus, IndustryJob
 from apps.planning import inputs, reservation, tracker
 from apps.planning.models import JobLink, Plan, PlanLine, Station
 
@@ -264,3 +264,86 @@ def test_copies_being_made_belong_to_the_linked_plan(setup, user):
     link.plan = None  # unlinked by hand: any plan may use the copies
     link.save()
     assert sources(other) == ["bpc", "bpc", "bpc"]
+
+
+# --- output ESI's snapshot does not hold yet -----------------------------------------------------
+
+
+def snapshot(feed, taken, *, owner_kind="corporation", owner=CORP):
+    """A stored snapshot of `feed` for the owner, taken by ESI at `taken`."""
+    FeedStatus.objects.update_or_create(
+        owner_kind=owner_kind,
+        owner_id=owner,
+        feed=feed,
+        defaults={
+            "ok": True,
+            "attempted_at": timezone.now(),
+            "fetched_at": timezone.now(),
+            "data_as_of": taken,
+        },
+    )
+
+
+def component_plan(user):
+    """Rifters are not a line here, so delivered Rifters are a component's output. The tiny SDE
+    has nothing built from Rifters, so these tests read `progress_inputs` directly."""
+    p = Plan.objects.create(
+        user=user, name="P", is_active=True, activated_at=timezone.now() - timedelta(hours=2)
+    )
+    PlanLine.objects.create(plan=p, type_id=TRIT, quantity=1)
+    return p
+
+
+def delivered(job_id, ago_h, **kw):
+    j = job(job_id, runs=2, status="delivered", **kw)
+    done = timezone.now() - timedelta(hours=ago_h)
+    IndustryJob.objects.filter(pk=j.pk).update(completed_date=done, end_date=done)
+    return IndustryJob.objects.get(pk=j.pk)
+
+
+def test_output_delivered_after_the_asset_snapshot_still_counts(sde, user):
+    p = component_plan(user)
+    JobLink.objects.create(user=user, plan=p, job=delivered(1, 0.5), source="manual")
+    game = inputs.load(user).game
+    snapshot(Feed.ASSETS, timezone.now() - timedelta(hours=1))  # taken before the delivery
+    assert tracker.progress_inputs(p, game)[0] == {RIFTER: 2}
+    assert list(tracker.awaiting_links(p)) == [1]
+    snapshot(Feed.ASSETS, timezone.now() - timedelta(minutes=5))  # now holds the output
+    assert tracker.progress_inputs(p, game)[0] == {}
+    assert tracker.awaiting_links(p) == {}
+
+
+def test_owner_never_synced_leaves_output_to_assets(sde, user):
+    p = component_plan(user)
+    JobLink.objects.create(user=user, plan=p, job=delivered(1, 0.5), source="manual")
+    assert tracker.progress_inputs(p, inputs.load(user).game)[0] == {}
+
+
+def test_snapshot_time_falls_back_to_the_fetch_time(sde, user):
+    p = component_plan(user)
+    JobLink.objects.create(user=user, plan=p, job=delivered(1, 0.5), source="manual")
+    snapshot(Feed.ASSETS, None)  # rows from before ESI's time was recorded: fetched just now
+    assert tracker.progress_inputs(p, inputs.load(user).game)[0] == {}
+
+
+def test_plan_warns_while_output_awaits_the_snapshot(setup, user):
+    snapshot(Feed.ASSETS, timezone.now() - timedelta(hours=1))
+    delivered(1, 0.5)
+    tracker.match(user)
+    warnings = [w.text for w in run(user, setup).warnings]
+    assert any("1 linked job(s) were delivered after ESI's asset data" in w for w in warnings)
+
+
+def test_copies_delivered_after_the_blueprint_snapshot_stay_usable(setup, user):
+    snapshot(Feed.BLUEPRINTS, timezone.now() - timedelta(hours=1))
+    copying = delivered(20, 0.5, activity=5, product=None)
+    IndustryJob.objects.filter(pk=20).update(licensed_runs=1)
+    JobLink.objects.create(user=user, plan=setup, job=copying, source="manual")
+
+    def sources():
+        result = reservation.run_plans(user)[setup.pk].result
+        return sorted(str(j.source) for j in result.jobs if j.activity == "manufacturing")
+
+    assert sources() == ["bpc", "bpc", "missing"]  # 2 copies not yet in the blueprint snapshot
+    snapshot(Feed.BLUEPRINTS, timezone.now())  # they would now be owned blueprints
+    assert sources() == ["missing"]

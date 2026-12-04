@@ -15,12 +15,14 @@ import dataclasses
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.esidata.access import owner_q
+from apps.esidata.freshness import awaiting_snapshot
 from apps.esidata.jobs import OPEN_STATUSES, blueprint_jobs
 from apps.esidata.models import (
     Asset,
@@ -53,6 +55,9 @@ from .models import JobLink, Plan
 from .models import PlanLine as PlanLineRow
 from .stations import engine_station
 
+# How far back delivered copy jobs are checked against the blueprint snapshot; a snapshot
+# older than this is a failing feed, which the plan reports on its own.
+RECENT = timedelta(days=7)
 AVAILABLE_FLAGS = ("Hangar", "CorpDeliveries", "Deliveries")
 
 
@@ -132,13 +137,19 @@ def owned_blueprints(user: User) -> tuple[OwnedBlueprint, ...]:
 def incoming_copies(user: User) -> list[tuple[OwnedBlueprint, int | None]]:
     """Copies that open copy jobs are making, as engine blueprints usable when the job ends,
     with the plan the job is linked to (None: not linked to a plan, so any plan may use them).
+    Delivered copies the stored blueprint snapshot predates are included, usable now.
     A job makes `runs` copies of `licensed_runs` runs, at the original's ME / TE. Item ids are
     negative and made up (job id x 1000 + n); the copies have none until they exist."""
-    jobs = list(
-        IndustryJob.objects.filter(
-            owner_q(user, Feed.JOBS), activity_id=5, status__in=OPEN_STATUSES
-        ).exclude(licensed_runs=None)
+    now = timezone.now()
+    copy_jobs = IndustryJob.objects.filter(owner_q(user, Feed.JOBS), activity_id=5).exclude(
+        licensed_runs=None
     )
+    delivered = list(copy_jobs.filter(status="delivered", completed_date__gte=now - RECENT))
+    in_transit = awaiting_snapshot(delivered)  # copies not yet in the blueprint snapshot
+    jobs = [
+        *copy_jobs.filter(status__in=OPEN_STATUSES),
+        *(j for j in delivered if j.job_id in in_transit),
+    ]
     originals = {
         b.item_id: b
         for b in BlueprintItem.objects.filter(
@@ -146,7 +157,6 @@ def incoming_copies(user: User) -> list[tuple[OwnedBlueprint, int | None]]:
         )
     }
     links = dict(JobLink.objects.filter(user=user, job__in=jobs).values_list("job_id", "plan_id"))
-    now = timezone.now()
     out = []
     for j in jobs:
         bpo = originals.get(j.blueprint_id)
@@ -161,7 +171,7 @@ def incoming_copies(user: User) -> list[tuple[OwnedBlueprint, int | None]]:
                 owner_id=j.owner_id,
                 location_id=j.output_location_id,
                 source_job_id=j.job_id,
-                available_in=(j.end_date - now).total_seconds(),
+                available_in=max(0.0, (j.end_date - now).total_seconds()),
             )
             out.append((copy, links.get(j.job_id)))
     return out

@@ -1,4 +1,5 @@
 import threading
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -69,6 +70,8 @@ class FakeEsi:
             page = int(request.url.params.get("page", 1))
             body = value.pages[page - 1]
             headers = {"X-Pages": str(len(value.pages))}
+            if value.modified:
+                headers["Last-Modified"] = value.modified
             if isinstance(body, tuple):  # (status, body): this page fails
                 return httpx.Response(body[0], json=body[1], headers=headers)
             return httpx.Response(200, json=body, headers=headers)
@@ -76,8 +79,9 @@ class FakeEsi:
 
 
 class Pages:
-    def __init__(self, *pages):
+    def __init__(self, *pages, modified=None):
         self.pages = pages
+        self.modified = modified
 
 
 def character_routes(cid=MAIN):
@@ -283,6 +287,16 @@ def test_resync_replaces_assets_and_keeps_old_jobs():
     assert not Asset.objects.filter(owner_id=MAIN).exists()
     assert IndustryJob.objects.get(pk=1).status == "ready"
     assert IndustryJob.objects.filter(pk=2).exists()  # dropped by ESI, kept here
+
+
+def test_sync_records_when_esi_took_the_asset_snapshot():
+    ch = linked()
+    routes = character_routes()
+    routes[f"/characters/{MAIN}/assets/"].modified = "Fri, 04 Dec 2026 05:32:06 GMT"
+    statuses = {s.feed: s for s in sync.sync_character(ch, client=client(routes)[0])}
+    assert statuses[Feed.ASSETS].data_as_of == datetime(2026, 12, 4, 5, 32, 6, tzinfo=UTC)
+    assert statuses[Feed.BLUEPRINTS].data_as_of is None  # ESI sent no Last-Modified
+    assert statuses[Feed.SKILLS].data_as_of is None  # not a paged feed
 
 
 def test_failed_resync_keeps_the_previous_assets():

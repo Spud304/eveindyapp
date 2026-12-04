@@ -39,6 +39,9 @@ class FeedStatus(models.Model):
     rows = models.IntegerField(default=0)
     attempted_at = models.DateTimeField()
     fetched_at = models.DateTimeField(null=True, blank=True)  # last success
+    # ESI's Last-Modified for the stored snapshot (paged feeds): ESI caches assets and
+    # blueprints for an hour, so this can be well before `fetched_at`.
+    data_as_of = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "esidata_feed_status"
