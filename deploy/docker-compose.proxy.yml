@@ -1,0 +1,20 @@
+# Behind EVE Gateway (or another proxy that terminates TLS), applied on top of docker-compose.yml:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build
+# Publishes no host ports: Caddy serves plain HTTP on :80 and is reached only on the external
+# Docker network `eve-apps`, as `indy`. Set SITE_ADDRESS=:80 and TRUSTED_IDENTITY_HEADER=true in
+# deploy/.env. Django admin: `docker compose ... exec web` (its host port is gone too).
+services:
+  caddy:
+    ports: !reset []
+    networks:
+      default:
+      eve-apps:
+        aliases: [indy]
+
+  web:
+    ports: !reset []
+
+networks:
+  eve-apps:
+    name: eve-apps
+    external: true
